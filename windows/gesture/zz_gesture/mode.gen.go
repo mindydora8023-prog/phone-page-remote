@@ -40,10 +40,30 @@ package gesture
  /*line mode.gen.go:40:1*/					}
  /*line mode.mygo:5:10*/					__mygo_expr_0 = __mygo_expr_4
 				} else {
-					__mygo_expr_0 = 0
- /*line mode.gen.go:44:1*/				}
+					if mode == "slow-reading" {
+ /*line mode.mygo:15:10*/						var __mygo_expr_5 int
+						if action == "next" {
+							__mygo_expr_5 = 5
+						} else {
+							__mygo_expr_5 = 6
+ /*line mode.gen.go:49:1*/						}
+ /*line mode.mygo:5:10*/						__mygo_expr_0 = __mygo_expr_5
+					} else {
+						if mode == "system" {
+ /*line mode.mygo:17:10*/							var __mygo_expr_6 int
+							if action == "next" {
+								__mygo_expr_6 = 8
+							} else {
+								__mygo_expr_6 = 7
+ /*line mode.gen.go:58:1*/							}
+ /*line mode.mygo:5:10*/							__mygo_expr_0 = __mygo_expr_6
+						} else {
+							__mygo_expr_0 = 0
+ /*line mode.gen.go:62:1*/						}
+					}
+				}
 			}
 		}
 	}
  /*line mode.mygo:5:10*/	return __mygo_expr_0
- /*line mode.gen.go:49:1*/}
+ /*line mode.gen.go:69:1*/}

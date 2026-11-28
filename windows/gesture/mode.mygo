@@ -1,6 +1,6 @@
 package gesture
 
-// The protocol codes describe the finger motion on the phone.
+// The protocol codes describe the swipe or system action on the phone.
 func Command(mode: String, action: String) -> Int
   switch mode
     case "reading" =>
@@ -11,6 +11,10 @@ func Command(mode: String, action: String) -> Int
       if action == "next" => 3 else 4
     case "video-reversed" =>
       if action == "next" => 4 else 3
+    case "slow-reading" =>
+      if action == "next" => 5 else 6
+    case "system" =>
+      if action == "next" => 8 else 7
     case _ => 0
   end
 end

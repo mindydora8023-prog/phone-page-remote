@@ -21,9 +21,9 @@ const (
 func (outcome commandOutcome) note() string {
 	switch outcome {
 	case commandUnsent:
-		return " 刚才的翻页指令未发出。"
+		return " 刚才的指令未发出。"
 	case commandUnknown:
-		return " 刚才的翻页结果未知，请看手机确认。"
+		return " 刚才的操作结果未知，请看手机确认。"
 	default:
 		return ""
 	}
@@ -144,9 +144,9 @@ func (r *Remote) recoverLink(retry *reconnect.Session, target phone, secret [16]
 			}
 			r.setMessage("手机已自动重连。"+outcome.note(), outcome == commandUnknown)
 			if replayed {
-				r.noteSendLocked(action, sendErr)
+				r.noteSendLocked(action, command, sendErr)
 				if sendErr == nil {
-					r.setMessage("手机已自动重连，并接收了刚才的翻页指令。", false)
+					r.setMessage("手机已自动重连，并接收了刚才的指令。", false)
 				}
 			}
 			r.mu.Unlock()

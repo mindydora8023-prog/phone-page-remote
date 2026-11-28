@@ -463,14 +463,14 @@ public final class ReceiverService extends Service {
                 result = BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED;
             } else {
                 int command = protocol.consume(address, value);
-                if (command == 0) {
+                if (command == PageProtocol.PING) {
                     result = BluetoothGatt.GATT_SUCCESS;
                 } else if (command < 0) {
                     result = ATT_UNLIKELY_ERROR;
                 } else if (!PageGestureService.isConnected()) {
                     result = ATT_GESTURE_OFF;
                 } else {
-                    result = PageGestureService.trySwipe(command)
+                    result = PageGestureService.tryCommand(command)
                             ? BluetoothGatt.GATT_SUCCESS : ATT_UNLIKELY_ERROR;
                 }
             }

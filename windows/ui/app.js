@@ -5,11 +5,18 @@ const modeDirections = {
   "reading-rtl": ["left", "right"],
   video: ["down", "up"],
   "video-reversed": ["up", "down"],
+  "slow-reading": ["slow-down", "slow-up"],
+  system: ["back", "home"],
 };
 const direction = {
   right: [0, "\u624b\u6307\u53f3\u6ed1"], left: [180, "\u624b\u6307\u5de6\u6ed1"],
   up: [-90, "\u624b\u6307\u4e0a\u6ed1"], down: [90, "\u624b\u6307\u4e0b\u6ed1"],
+  "slow-up": [-90, "\u624b\u6307\u7f13\u6162\u4e0a\u6ed1", "\u5411\u4e0b\u6eda\u52a8"],
+  "slow-down": [90, "\u624b\u6307\u7f13\u6162\u4e0b\u6ed1", "\u5411\u4e0a\u6eda\u52a8"],
+  back: [180, "Android \u7cfb\u7edf\u8fd4\u56de", "\u8fd4\u56de\u4e0a\u4e00\u7ea7"],
+  home: [0, "Android \u4e3b\u5c4f\u5e55", "\u56de\u5230\u4e3b\u5c4f"],
 };
+const pageLabels = ["\u4e0a\u4e00\u9875", "\u4e0b\u4e00\u9875"];
 const phases = {
   scanning: "\u626b\u63cf\u4e2d", connecting: "\u8fde\u63a5\u4e2d", disconnecting: "\u6b63\u5728\u65ad\u5f00",
   pairing: "\u914d\u5bf9\u4e2d", reconnecting: "\u81ea\u52a8\u91cd\u8fde\u4e2d",
@@ -128,11 +135,17 @@ function render(next) {
     kbd.textContent = text;
     kbd.classList.toggle("combo", text.includes("+"));
     kbd.style.setProperty("--kbd-size", `${keycap}px`);
-    const [angle, label] = direction[modeDirections[state.settings.mode][i]];
+    const motion = modeDirections[state.settings.mode][i];
+    const [angle, hint, label = pageLabels[i]] = direction[motion];
     send.style.setProperty("--angle", `${angle}deg`);
-    $(`${action}-direction`).textContent = label;
+    send.querySelector(".direction").dataset.icon = motion === "home" ? "home" : "arrow";
+    $(`${action}-label`).textContent = label;
+    $(`${action}-direction`).textContent = hint;
+    send.setAttribute("aria-label", `\u8bd5\u53d1${label}`);
     send.disabled = !connected || busy || Boolean(capture || editing);
-    $(`${action}-edit`).disabled = Boolean(capture || editing);
+    const edit = $(`${action}-edit`);
+    edit.setAttribute("aria-label", `\u4fee\u6539${label}\u5feb\u6377\u952e`);
+    edit.disabled = Boolean(capture || editing);
   });
   if (prev && state.sent !== prev.sent) {
     clearTimeout(pulseTimer);

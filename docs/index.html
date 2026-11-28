@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="用 Windows 键盘通过低功耗蓝牙操控安卓手机，翻页、刷视频或返回主屏。">
+  <title>手机翻页器</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar layout" id="top">
+    <a class="wordmark" href="#top">phone-page-remote</a>
+    <button class="language" id="language" type="button" hidden>
+      <span data-lang="zh-CN" lang="en">English</span>
+      <span data-lang="en" lang="zh-CN" hidden>中文</span>
+    </button>
+  </header>
+
+  <main class="layout">
+    <header class="masthead">
+      <div class="intro">
+        <h1><span data-lang="zh-CN">手机翻页器</span><span data-lang="en" hidden>Phone Page<br>Remote</span></h1>
+        <p class="lede">
+          <span data-lang="zh-CN">用 Windows 键盘翻小说、刷短视频，还能返回上一级或回到安卓主屏。</span>
+          <span data-lang="en" hidden>Use your Windows keyboard to turn pages, swipe through videos, or trigger Android’s Back and Home actions.</span>
+        </p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/mindydora8023-prog/phone-page-remote/releases/latest">
+            <span data-lang="zh-CN">下载最新版本</span><span data-lang="en" hidden>Download latest release</span><span aria-hidden="true">↓</span>
+          </a>
+          <a href="#install"><span data-lang="zh-CN">安装指南</span><span data-lang="en" hidden>Installation guide</span></a>
+        </div>
+      </div>
+
+      <figure class="key-preview">
+        <figcaption>
+          <span data-lang="zh-CN">小说横滑默认键</span><span data-lang="en" hidden>Default reading keys</span>
+          <span class="key-note" data-lang="zh-CN">箭头表示手机上的滑动方向</span><span class="key-note" data-lang="en" hidden>Arrows show phone swipe direction</span>
+        </figcaption>
+        <dl class="key-grid">
+          <div>
+            <dt><span data-lang="zh-CN">上一页</span><span data-lang="en" hidden>Previous page</span></dt>
+            <dd>
+              <span class="key-arrow" aria-hidden="true">→</span><kbd>F9</kbd>
+              <span class="visually-hidden" data-lang="zh-CN">手指右滑</span><span class="visually-hidden" data-lang="en" hidden>Swipe right</span>
+            </dd>
+          </div>
+          <div>
+            <dt><span data-lang="zh-CN">下一页</span><span data-lang="en" hidden>Next page</span></dt>
+            <dd>
+              <span class="key-arrow" aria-hidden="true">←</span><kbd>F10</kbd>
+              <span class="visually-hidden" data-lang="zh-CN">手指左滑</span><span class="visually-hidden" data-lang="en" hidden>Swipe left</span>
+            </dd>
+          </div>
+        </dl>
+        <div class="device-route"><span>Windows</span><span class="route-link">BLE</span><span>Android</span></div>
+      </figure>
+    </header>
+
+    <section class="band" aria-labelledby="features-title">
+      <div class="band-label">
+        <span class="folio" aria-hidden="true">01</span>
+        <h2 id="features-title"><span data-lang="zh-CN">核心功能</span><span data-lang="en" hidden>Features</span></h2>
+      </div>
+      <dl class="features">
+        <div>
+          <dt><span data-lang="zh-CN">离线低功耗蓝牙</span><span data-lang="en" hidden>Offline Bluetooth Low Energy</span></dt>
+          <dd><span data-lang="zh-CN">电脑通过 BLE 直连手机，使用时无需网络或账号。</span><span data-lang="en" hidden>Windows connects directly to Android over BLE. Both apps work offline and require no account.</span></dd>
+        </div>
+        <div>
+          <dt><span data-lang="zh-CN">6 位码免密配对</span><span data-lang="en" hidden>Six-digit pairing</span></dt>
+          <dd><span data-lang="zh-CN">核对两端的 6 位数字即可配对。Windows 用 DPAPI 加密保存配对密钥。</span><span data-lang="en" hidden>Match the six digits on both devices to pair without typing a password. Windows encrypts the saved pairing key with DPAPI.</span></dd>
+        </div>
+        <div>
+          <dt><span data-lang="zh-CN">断连自动重连</span><span data-lang="en" hidden>Auto-reconnect</span></dt>
+          <dd><span data-lang="zh-CN">连接意外断开时，Windows 默认会自动重试，最多 5 次。</span><span data-lang="en" hidden>After an unexpected disconnect, Windows retries up to five times by default.</span></dd>
+        </div>
+        <div>
+          <dt><span data-lang="zh-CN">Win32 系统托盘</span><span data-lang="en" hidden>Win32 system tray</span></dt>
+          <dd><span data-lang="zh-CN">可将窗口最小化到系统托盘。启用可自定义的全局快捷键后，切到其他窗口也能控制手机。</span><span data-lang="en" hidden>Minimize to the system tray and enable customizable global shortcuts to control the phone from other windows.</span></dd>
+        </div>
+        <div>
+          <dt><span data-lang="zh-CN">Android 构建无需 Gradle</span><span data-lang="en" hidden>Build Android without Gradle</span></dt>
+          <dd><span data-lang="zh-CN">接收端使用 Java 标准库与 Android 系统 API，只需 JDK 和 Android SDK 即可编译、对齐和签名 APK。</span><span data-lang="en" hidden>The receiver uses the Java standard library and Android APIs. The JDK and Android SDK build, align, and sign the APK.</span></dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class="band" id="install" aria-labelledby="install-title">
+      <div class="band-label">
+        <span class="folio" aria-hidden="true">02</span>
+        <h2 id="install-title"><span data-lang="zh-CN">三步安装</span><span data-lang="en" hidden>Setup in three steps</span></h2>
+      </div>
+      <ol class="steps">
+        <li>
+          <div class="step-art downloads" aria-hidden="true"><span>EXE</span><span>APK</span><span class="download-arrow">↓</span></div>
+          <h3><span data-lang="zh-CN">下载安装</span><span data-lang="en" hidden>Download both apps</span></h3>
+          <p><span data-lang="zh-CN">从 <a href="https://github.com/mindydora8023-prog/phone-page-remote/releases/latest">GitHub Releases</a> 下载两个文件，在电脑上运行 <code>PhonePageRemote.exe</code>，在手机上安装 <code>PhonePageReceiver-Android.apk</code>。</span><span data-lang="en" hidden>Get both files from <a href="https://github.com/mindydora8023-prog/phone-page-remote/releases/latest">GitHub Releases</a>. Run <code>PhonePageRemote.exe</code> on your PC and install <code>PhonePageReceiver-Android.apk</code> on your phone.</span></p>
+        </li>
+        <li>
+          <div class="step-art" aria-hidden="true"><span>Android</span><span class="switch-art"></span><span>BLE</span></div>
+          <h3><span data-lang="zh-CN">开启手机接收</span><span data-lang="en" hidden>Start the receiver</span></h3>
+          <p><span data-lang="zh-CN">在安卓端按提示授权并启用无障碍服务，然后点「启动蓝牙接收」。</span><span data-lang="en" hidden>Grant the requested permissions, enable the Android accessibility service, and start Bluetooth reception.</span></p>
+        </li>
+        <li>
+          <div class="step-art digits" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span></div>
+          <h3><span data-lang="zh-CN">扫描并配对</span><span data-lang="en" hidden>Scan and pair</span></h3>
+          <p><span data-lang="zh-CN">在 Windows 扫描并选择手机，点「免密配对」。确认两端的数字一致，再在手机上点「允许」。</span><span data-lang="en" hidden>Scan for your phone on Windows and choose pairing. Check that both screens show the same digits, then tap Allow on your phone.</span></p>
+        </li>
+      </ol>
+      <p class="requirements">
+        <span data-lang="zh-CN">需要 Windows 10 2004 或更新版本（x64，带 WebView2 Runtime），以及支持 BLE 广播的 Android 8.0 或更新版本。</span>
+        <span data-lang="en" hidden>Requires Windows 10 version 2004 or later (x64 with WebView2 Runtime) and Android 8.0 or later with BLE advertising support.</span>
+      </p>
+    </section>
+
+    <section class="band" aria-labelledby="modes-title">
+      <div class="band-label">
+        <span class="folio" aria-hidden="true">03</span>
+        <h2 id="modes-title"><span data-lang="zh-CN">控制模式</span><span data-lang="en" hidden>Control modes</span></h2>
+      </div>
+      <div>
+        <dl class="modes">
+          <div>
+            <dt><span data-lang="zh-CN">小说与短视频</span><span data-lang="en" hidden>Reading and short videos</span></dt>
+            <dd><span data-lang="zh-CN">小说用横滑，短视频用竖滑。两种模式都可反转方向。</span><span data-lang="en" hidden>Swipe horizontally for reading or vertically for short videos. Both modes have a reversed option.</span></dd>
+          </div>
+          <div>
+            <dt><span data-lang="zh-CN">慢速阅读</span><span data-lang="en" hidden>Slow reading</span></dt>
+            <dd><span data-lang="zh-CN">用较慢的长滑浏览纵向内容。默认 <kbd>F9</kbd> 向上滚动，<kbd>F10</kbd> 向下滚动。</span><span data-lang="en" hidden>Use slower, longer swipes for vertical reading. By default, <kbd>F9</kbd> scrolls up and <kbd>F10</kbd> scrolls down.</span></dd>
+          </div>
+          <div>
+            <dt><span data-lang="zh-CN">系统快捷操作</span><span data-lang="en" hidden>System shortcuts</span></dt>
+            <dd><span data-lang="zh-CN">默认 <kbd>F9</kbd> 返回上一级，<kbd>F10</kbd> 回到安卓主屏。</span><span data-lang="en" hidden>By default, <kbd>F9</kbd> goes back and <kbd>F10</kbd> returns to the Android home screen.</span></dd>
+          </div>
+        </dl>
+        <p class="mode-note">
+          <span data-lang="zh-CN">使用时请保持手机亮屏并解锁。慢速阅读与系统快捷操作需要两端更新至 v1.6.0 或更新版本。</span>
+          <span data-lang="en" hidden>Keep the phone on and unlocked while using the remote. Slow reading and system shortcuts require v1.6.0 or later on both devices.</span>
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer layout">
+    <span>MIT License</span>
+    <a href="https://github.com/mindydora8023-prog/phone-page-remote">
+      <span data-lang="zh-CN">查看 GitHub 源码</span><span data-lang="en" hidden>View source on GitHub</span>
+    </a>
+  </footer>
+
+  <script>
+    const switcher = document.getElementById("language");
+    const translations = document.querySelectorAll("[data-lang]");
+    const description = document.querySelector('meta[name="description"]');
+    const descriptions = {
+      "zh-CN": description.content,
+      en: "Control your Android phone with a Windows keyboard over Bluetooth Low Energy."
+    };
+    const titles = { "zh-CN": document.title, en: "Phone Page Remote" };
+    const url = new URL(location.href);
+
+    function showLanguage(language) {
+      document.documentElement.lang = language;
+      document.title = titles[language];
+      description.content = descriptions[language];
+      for (const item of translations) {
+        item.hidden = item.dataset.lang !== language;
+      }
+    }
+
+    showLanguage(url.searchParams.get("lang") === "en" ? "en" : "zh-CN");
+    switcher.addEventListener("click", () => {
+      const language = document.documentElement.lang === "en" ? "zh-CN" : "en";
+      showLanguage(language);
+      const current = new URL(location.href);
+      if (language === "en") {
+        current.searchParams.set("lang", "en");
+      } else {
+        current.searchParams.delete("lang");
+      }
+      history.replaceState(null, "", current);
+    });
+    switcher.hidden = false;
+  </script>
+</body>
+</html>

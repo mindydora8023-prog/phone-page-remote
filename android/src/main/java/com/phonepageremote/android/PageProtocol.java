@@ -20,6 +20,15 @@ final class PageProtocol {
     static final UUID PAIR = UUID.fromString("0054e118-e465-4b7f-85e7-1b0963092304");
     static final int KEY_LENGTH = 16;
     static final int INVALID = -1;
+    static final int PING = 0;
+    static final int SWIPE_LEFT = 1;
+    static final int SWIPE_RIGHT = 2;
+    static final int SWIPE_UP = 3;
+    static final int SWIPE_DOWN = 4;
+    static final int SLOW_UP = 5;
+    static final int SLOW_DOWN = 6;
+    static final int BACK = 7;
+    static final int HOME = 8;
     private static final int TAG_LENGTH = 16;
     private static final long VALID_MS = 15_000L;
 
@@ -66,7 +75,7 @@ final class PageProtocol {
             return INVALID;
         }
         int command = value[0] & 0xff;
-        if (command > 4) {
+        if (command > HOME) {
             return INVALID;
         }
         mac.update(challenge.value);

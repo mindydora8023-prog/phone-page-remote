@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">手机翻页遥控</string>
-    <string name="intro">用 Windows 通过蓝牙在手机上滑动翻页。</string>
+    <string name="intro">用 Windows 通过蓝牙翻页和控制手机。</string>
     <string name="receiver_title">蓝牙接收</string>
     <string name="stopped">已停止</string>
     <string name="state_running">接收中</string>
@@ -10,7 +10,7 @@
     <string name="state_failed">启动失败</string>
     <string name="starting">正在启动蓝牙接收…</string>
     <string name="listening">正在广播，可从 Windows 连接</string>
-    <string name="connected">蓝牙设备已连接，等待翻页指令</string>
+    <string name="connected">蓝牙设备已连接，等待遥控指令</string>
     <string name="start_receiver">启动蓝牙接收</string>
     <string name="stop_receiver">停止蓝牙接收</string>
     <string name="permit">授予权限</string>
@@ -24,10 +24,10 @@
     <string name="bluetooth_error">蓝牙启动失败（%1$d）。</string>
     <string name="start_error">接收器启动失败，请确认蓝牙和权限状态。</string>
     <string name="timeout">蓝牙接收器启动超时，可再次尝试。</string>
-    <string name="accessibility_title">滑动权限</string>
-    <string name="accessibility_on">无障碍服务已启用。手机亮屏并解锁时可接收滑动。</string>
-    <string name="accessibility_off">请在无障碍设置中启用「手机翻页遥控」，允许它执行滑动。</string>
-    <string name="accessibility_description">响应加密验证通过的蓝牙翻页指令，在亮屏并解锁时执行滑动。</string>
+    <string name="accessibility_title">无障碍服务</string>
+    <string name="accessibility_on">无障碍服务已启用。手机亮屏并解锁时可接收遥控指令。</string>
+    <string name="accessibility_off">请在无障碍设置中启用「手机翻页遥控」，允许它滑动、返回上一级和回到主屏。</string>
+    <string name="accessibility_description">手机亮屏并解锁时，执行通过验证的蓝牙指令，可滑动、返回上一级或回到主屏。</string>
     <string name="accessibility_settings">打开无障碍设置</string>
     <string name="secret_title">配对密钥</string>
     <string name="secret_help">将这 32 位十六进制字符填入 Windows 遥控工具。</string>

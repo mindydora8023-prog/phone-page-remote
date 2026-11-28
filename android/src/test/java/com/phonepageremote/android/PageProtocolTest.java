@@ -17,16 +17,18 @@ public final class PageProtocolTest {
             key[i] = (byte) i;
             fixedChallenge[i] = (byte) (i + 16);
         }
-        byte[] reference = packet(key, fixedChallenge, 3);
-        StringBuilder hex = new StringBuilder();
-        for (byte item : reference) {
-            hex.append(String.format("%02x", item & 0xff));
-        }
-        expect(hex.toString().equals("03d2b5cca4bce827e635239a0e5b89a988"), "independent known vector");
+        // Windows pins the same signed packets, including the meaning of each new byte.
+        expectPacket(key, fixedChallenge, PageProtocol.SWIPE_UP, "03d2b5cca4bce827e635239a0e5b89a988");
+        expectPacket(key, fixedChallenge, PageProtocol.SLOW_UP, "05dc7839c1626e7cd99a2ec55dcf9582c4");
+        expectPacket(key, fixedChallenge, PageProtocol.SLOW_DOWN, "06f3701650c08c98d5906c55b1c8df2c2c");
+        expectPacket(key, fixedChallenge, PageProtocol.BACK, "073d2882c5d4fd26bf91ed6eb39b2ea2ad");
+        expectPacket(key, fixedChallenge, PageProtocol.HOME, "081679a14b88e81bb5e57878f9aa17efdd");
+        expect(PageProtocol.PING == 0 && PageProtocol.SWIPE_LEFT == 1
+                && PageProtocol.SWIPE_RIGHT == 2 && PageProtocol.SWIPE_DOWN == 4, "legacy command bytes");
 
         AtomicLong now = new AtomicLong(1L);
         PageProtocol auth = new PageProtocol(key, now::get);
-        for (int command = 0; command <= 4; command++) {
+        for (int command = 0; command <= 8; command++) {
             byte[] challenge = auth.issue(WINDOWS_1);
             expect(challenge.length == 16, "challenge length");
             byte[] message = packet(key, challenge, command);
@@ -61,12 +63,12 @@ public final class PageProtocolTest {
         a = auth.issue(WINDOWS_1);
         expect(auth.consume(WINDOWS_1, null) == PageProtocol.INVALID, "reject null write");
         a = auth.issue(WINDOWS_1);
-        expect(auth.consume(WINDOWS_1, packet(key, a, 5)) == PageProtocol.INVALID, "reject unknown command with valid MAC");
+        expect(auth.consume(WINDOWS_1, packet(key, a, 9)) == PageProtocol.INVALID, "reject unknown command with valid MAC");
         a = auth.issue(WINDOWS_1);
         expect(auth.consume(WINDOWS_1, packet(key, a, 255)) == PageProtocol.INVALID, "reject unsigned out-of-range command");
         a = auth.issue(WINDOWS_1);
         byte[] tampered = packet(key, a, 1);
-        tampered[0] = 2;
+        tampered[0] = PageProtocol.HOME;
         expect(auth.consume(WINDOWS_1, tampered) == PageProtocol.INVALID, "tag covers command byte");
         a = auth.issue(WINDOWS_1);
         tampered = packet(key, a, 1);
@@ -94,6 +96,14 @@ public final class PageProtocolTest {
         a = auth.issue(WINDOWS_1);
         expect(auth.consume(WINDOWS_1, packet(replacement, a, 0)) == 0, "rotate activates new key");
         System.out.println("Protocol validation passed: " + checks + " assertions");
+    }
+
+    private static void expectPacket(byte[] key, byte[] challenge, int command, String expected) throws Exception {
+        StringBuilder hex = new StringBuilder();
+        for (byte item : packet(key, challenge, command)) {
+            hex.append(String.format("%02x", item & 0xff));
+        }
+        expect(hex.toString().equals(expected), "independent known vector for command " + command);
     }
 
     private static byte[] packet(byte[] key, byte[] challenge, int command) throws Exception {

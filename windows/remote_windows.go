@@ -372,7 +372,7 @@ func (r *Remote) Disconnect() error {
 
 func (r *Remote) Send(action string) error {
 	if action != "next" && action != "prev" {
-		return errors.New("未知翻页动作")
+		return errors.New("未知手机操作")
 	}
 	r.mu.Lock()
 	if r.state.Device == "" {
@@ -392,7 +392,7 @@ func (r *Remote) Send(action string) error {
 		r.mu.Lock()
 		if err == nil || errors.Is(err, errPhoneRejected) {
 			r.state.Phase = ""
-			r.noteSendLocked(action, err)
+			r.noteSendLocked(action, command, err)
 			r.mu.Unlock()
 			return nil
 		}
@@ -409,29 +409,33 @@ func (r *Remote) Send(action string) error {
 	if err != nil {
 		r.mu.Lock()
 		r.state.Phase = ""
-		r.noteSendLocked(action, err)
+		r.noteSendLocked(action, command, err)
 		r.mu.Unlock()
 	}
 	return nil
 }
 
-func (r *Remote) noteSendLocked(action string, err error) {
+func (r *Remote) noteSendLocked(action string, command byte, err error) {
 	if err == nil {
 		r.state.Last = action
 		r.state.Sent++
-		r.setMessage("手机已接收翻页指令。", false)
+		r.setMessage("手机已接收指令。", false)
 	} else if errors.Is(err, errGestureOff) {
 		r.setMessage("连接正常，但手机的无障碍服务未开启。请在手机「手机翻页遥控」里打开无障碍设置并启用。", true)
 	} else if errors.Is(err, errPhoneRejected) {
-		r.setMessage("手机未接受手势。请确认屏幕已解锁、无障碍服务已开启，或稍后再按。", true)
+		message := "手机未接受操作。请确认屏幕已解锁、无障碍服务已开启，或稍后再按。"
+		if command > 4 {
+			message += " 此模式需要安卓接收端 v1.6.0 或更新版本。"
+		}
+		r.setMessage(message, true)
 	} else {
-		r.setMessage("无法发送翻页指令："+err.Error(), true)
+		r.setMessage("无法发送指令："+err.Error(), true)
 	}
 }
 
 func (r *Remote) SetMode(mode string) error {
 	if gesture.Command(mode, "next") == 0 {
-		return errors.New("未知手势模式")
+		return errors.New("未知控制模式")
 	}
 	r.keysMu.Lock()
 	defer r.keysMu.Unlock()

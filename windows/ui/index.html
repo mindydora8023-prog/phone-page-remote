@@ -11,7 +11,7 @@
   <main>
     <header class="masthead">
       <h1>手机翻页器</h1>
-      <p>用电脑键盘翻小说、切短视频。</p>
+      <p>用电脑键盘翻小说、切短视频、控制安卓手机。</p>
       <span id="connection" class="status">未连接</span>
     </header>
 
@@ -41,22 +41,24 @@
     </section>
 
     <section class="band gesture-section" aria-labelledby="gesture-title">
-      <div class="band-label"><span class="folio" aria-hidden="true">02</span><h2 id="gesture-title">手机手势</h2></div>
+      <div class="band-label"><span class="folio" aria-hidden="true">02</span><h2 id="gesture-title">手机控制</h2></div>
       <div class="band-body">
-        <label class="mode-label">手势模式<select id="mode" disabled>
+        <label class="mode-label">控制模式<select id="mode" disabled>
           <option value="reading">小说 · 横滑</option>
           <option value="reading-rtl">小说 · 横滑反向</option>
           <option value="video">短视频 · 竖滑</option>
           <option value="video-reversed">短视频 · 竖滑反向</option>
+          <option value="slow-reading">慢速阅读 · 长滑</option>
+          <option value="system">系统快捷操作 · 返回 / 主屏</option>
         </select></label>
         <div class="action-grid">
           <article class="action previous">
             <button id="prev-send" type="button" class="key" aria-label="试发上一页" disabled><span class="direction" aria-hidden="true"></span><kbd id="prev-key">F9</kbd></button>
-            <div class="action-footer"><div><strong>上一页</strong><span id="prev-direction">手指右滑</span></div><button id="prev-edit" class="quiet" type="button" aria-label="修改上一页快捷键" disabled>改键</button></div>
+            <div class="action-footer"><div><strong id="prev-label">上一页</strong><span id="prev-direction">手指右滑</span></div><button id="prev-edit" class="quiet" type="button" aria-label="修改上一页快捷键" disabled>改键</button></div>
           </article>
           <article class="action next">
             <button id="next-send" type="button" class="key" aria-label="试发下一页" disabled><span class="direction" aria-hidden="true"></span><kbd id="next-key">F10</kbd></button>
-            <div class="action-footer"><div><strong>下一页</strong><span id="next-direction">手指左滑</span></div><button id="next-edit" class="quiet" type="button" aria-label="修改下一页快捷键" disabled>改键</button></div>
+            <div class="action-footer"><div><strong id="next-label">下一页</strong><span id="next-direction">手指左滑</span></div><button id="next-edit" class="quiet" type="button" aria-label="修改下一页快捷键" disabled>改键</button></div>
           </article>
         </div>
         <p id="capture" role="status" tabindex="-1" hidden></p>
@@ -66,7 +68,7 @@
     <footer class="band global-section" aria-labelledby="global-title">
       <div class="band-label"><span class="folio" aria-hidden="true">03</span><h2 id="global-title">全局快捷键</h2></div>
       <div class="band-body global-body">
-        <p>启用后，切到其他窗口或最小化也能翻页。</p>
+        <p>启用后，切到其他窗口或最小化也能控制手机。</p>
         <button id="global" type="button" aria-pressed="false" disabled>启用</button>
         <label class="option"><input id="minimize-to-tray" type="checkbox" disabled>最小化到系统托盘</label>
         <p id="tray-notice" role="status" hidden></p>

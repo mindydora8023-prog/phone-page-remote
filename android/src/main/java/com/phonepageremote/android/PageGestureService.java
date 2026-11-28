@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityEvent;
 
 public final class PageGestureService extends AccessibilityService {
     private static final long SWIPE_MS = 225L;
+    private static final long SLOW_SWIPE_MS = 650L;
     private static PageGestureService connected;
     private boolean busy;
 
@@ -20,8 +21,8 @@ public final class PageGestureService extends AccessibilityService {
         return connected != null;
     }
 
-    static boolean trySwipe(int command) {
-        return connected != null && connected.dispatchSwipe(command);
+    static boolean tryCommand(int command) {
+        return connected != null && connected.dispatchCommand(command);
     }
 
     @Override
@@ -55,8 +56,7 @@ public final class PageGestureService extends AccessibilityService {
     @Override
     public void onInterrupt() { }
 
-    @SuppressWarnings("deprecation")
-    private boolean dispatchSwipe(int command) {
+    private boolean dispatchCommand(int command) {
         if (busy) {
             return false;
         }
@@ -70,34 +70,55 @@ public final class PageGestureService extends AccessibilityService {
         if (display == null || display.getState() != Display.STATE_ON) {
             return false;
         }
+        if (command == PageProtocol.BACK || command == PageProtocol.HOME) {
+            try {
+                return performGlobalAction(command == PageProtocol.BACK ? GLOBAL_ACTION_BACK : GLOBAL_ACTION_HOME);
+            } catch (IllegalStateException | SecurityException e) {
+                // Android can disconnect the accessibility service during dispatch.
+                return false;
+            }
+        }
+        return dispatchSwipe(command, display);
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean dispatchSwipe(int command, Display display) {
         Point size = new Point();
         display.getRealSize(size);
         if (size.x <= 0 || size.y <= 0) {
             return false;
         }
         Path path = new Path();
+        long duration = SWIPE_MS;
         switch (command) {
-            case 1:
+            case PageProtocol.SWIPE_LEFT:
                 path.moveTo(size.x * 0.79f, size.y * 0.50f);
                 path.lineTo(size.x * 0.21f, size.y * 0.50f);
                 break;
-            case 2:
+            case PageProtocol.SWIPE_RIGHT:
                 path.moveTo(size.x * 0.21f, size.y * 0.50f);
                 path.lineTo(size.x * 0.79f, size.y * 0.50f);
                 break;
-            case 3:
+            case PageProtocol.SWIPE_UP:
                 path.moveTo(size.x * 0.50f, size.y * 0.75f);
                 path.lineTo(size.x * 0.50f, size.y * 0.25f);
                 break;
-            case 4:
+            case PageProtocol.SWIPE_DOWN:
                 path.moveTo(size.x * 0.50f, size.y * 0.25f);
                 path.lineTo(size.x * 0.50f, size.y * 0.75f);
+                break;
+            case PageProtocol.SLOW_UP:
+            case PageProtocol.SLOW_DOWN:
+                boolean up = command == PageProtocol.SLOW_UP;
+                path.moveTo(size.x * 0.50f, size.y * (up ? 0.82f : 0.18f));
+                path.lineTo(size.x * 0.50f, size.y * (up ? 0.18f : 0.82f));
+                duration = SLOW_SWIPE_MS;
                 break;
             default:
                 return false;
         }
         GestureDescription gesture = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0L, SWIPE_MS))
+                .addStroke(new GestureDescription.StrokeDescription(path, 0L, duration))
                 .build();
         busy = true;
         try {
