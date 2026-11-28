@@ -4,6 +4,13 @@
 
 用 Windows 键盘通过低功耗蓝牙控制安卓手机。支持小说横滑、短视频竖滑、慢速阅读和系统快捷操作。两枚快捷键均可自定义，也可设为全局快捷键。两端运行时无需网络。
 
+## v1.7.0 新功能
+
+- 「媒体与音量」模式默认用 F9 降低媒体音量、F10 提高媒体音量。切换到「自定义映射」后，可分别给 A 键和 B 键选择横滑、竖滑、慢滚、返回、主屏、音量或播放 / 暂停。映射和快捷键会在重启后保留。
+- 扫描列表显示接收端的蓝牙广播信号。连接后可查看最近收到的信号，以及手机电量和充电状态。接收端未提供的读数显示为「--」。
+- 展开「连接诊断」可查看最近 100 条扫描、配对、连接、重连和指令记录。可复制或清空日志，日志只保存在内存中。
+- v1.6.0 两端可以和新版混用，原有手势、系统快捷操作及配对方式仍可用。媒体操作和电量读取需要 v1.7.0 安卓接收端。
+
 ## v1.6.0 新功能
 
 | Windows 控制模式 | 默认 F9 | 默认 F10 |
@@ -45,6 +52,7 @@ Windows 把按键、手势模式等设置写入 `%APPDATA%\PhonePageRemote\setti
 - Windows 窗口采用 [MyGo 框架](https://mygo.egoist.dev/docs/getting-started)，BLE 调用使用 WinRT，手势映射由 [MyGO 语言](https://github.com/mygo-lang/mygo) 编写并生成 Go 代码。
 - 在此目录使用 PowerShell 运行 `./windows/build.ps1`。脚本优先使用仓库内的 `.toolchain/go`，否则使用 PATH 上的 Go（最低 1.27.3）。脚本会用 MyGO v0.1.3 生成手势映射，运行 `go test -timeout 30s ./...` 和 `go vet ./...`，并在 `dist/` 下构建 EXE。
 - 安卓构建使用 `./android/build.ps1`。平台依赖和验证命令见 [安卓端构建说明](android/README.md)。
+- 在仓库根目录运行 `powershell -ExecutionPolicy Bypass -File .\scripts\release-check.ps1`，可一次构建并测试两端。脚本核对版本、验证发布 APK 的签名和对齐，在 `dist/` 下生成 EXE、APK 和 `SHA256SUMS.txt`。
 - CI 使用两个现有构建脚本，产物可在对应的 Actions 运行中下载。标签发布需要预先将旧版 Release APK 使用的 `page-remote-debug.p12` 进行 Base64 编码，并保存为仓库的 Actions Secret `ANDROID_DEBUG_KEYSTORE_BASE64`。发布流程会校验签名证书与 v1.4.0 一致，确保 Android 可以覆盖安装。普通 CI 使用临时调试密钥。
 
 ## GitHub Pages 展示页
@@ -57,7 +65,7 @@ Windows 把按键、手势模式等设置写入 `%APPDATA%\PhonePageRemote\setti
 
 两端都跟随系统主题：Windows 走 `prefers-color-scheme`，安卓走 `values-night` 并同步系统栏图标与底色。字号使用相对单位（Windows 的 `clamp()`、安卓的 `sp` 加标题 autosize），系统字体放大到 200% 时标题、按钮与小块会一起变高，不会裁字。Windows 窗口在 510、720、1200 三档宽度下均无横向溢出；安卓在竖屏、横屏（居中的 648dp 阅读宽度）与 200% 字号下均验证通过。`prefers-reduced-motion` 下关闭所有过渡。
 
-## 已验证
+## 此前版本的实机验证
 
 Windows x64 成品已在本机验证按键录入、手势模式切换、设置重启恢复、蓝牙扫描完成后的空列表状态及正常关闭。安卓 APK 通过协议测试、APK 对齐和 v2/v3 签名检查。
 

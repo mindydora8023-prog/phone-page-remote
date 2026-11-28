@@ -10,6 +10,8 @@ import (
 	"github.com/egoist/mygo"
 )
 
+const appVersion = "1.7.0"
+
 //go:embed ui/*
 var uiFiles embed.FS
 

@@ -50,7 +50,7 @@ final class Design {
     /** Full-bleed rule that opens the screen, the Android counterpart of the window's top border. */
     View brandRule() {
         View view = new View(activity);
-        view.setBackgroundColor(color(R.color.brand_blue));
+        view.setBackgroundColor(color(R.color.klein_blue));
         return view;
     }
 

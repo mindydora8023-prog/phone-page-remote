@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="app-version" content="1.7.0">
   <meta name="description" content="用 Windows 键盘通过低功耗蓝牙操控安卓手机，翻页、刷视频或返回主屏。">
   <title>手机翻页器</title>
   <link rel="stylesheet" href="style.css">
@@ -80,6 +81,10 @@
           <dd><span data-lang="zh-CN">可将窗口最小化到系统托盘。启用可自定义的全局快捷键后，切到其他窗口也能控制手机。</span><span data-lang="en" hidden>Minimize to the system tray and enable customizable global shortcuts to control the phone from other windows.</span></dd>
         </div>
         <div>
+          <dt><span data-lang="zh-CN">电量、信号与连接诊断</span><span data-lang="en" hidden>Battery, signal, and diagnostics</span></dt>
+          <dd><span data-lang="zh-CN">在 Windows 查看手机电量、充电状态和最近的蓝牙广播信号，也可复制最近的连接与指令日志。</span><span data-lang="en" hidden>See the phone’s battery, charging state, and latest Bluetooth advertisement signal in Windows. Copy recent connection and command events from the diagnostics panel.</span></dd>
+        </div>
+        <div>
           <dt><span data-lang="zh-CN">Android 构建无需 Gradle</span><span data-lang="en" hidden>Build Android without Gradle</span></dt>
           <dd><span data-lang="zh-CN">接收端使用 Java 标准库与 Android 系统 API，只需 JDK 和 Android SDK 即可编译、对齐和签名 APK。</span><span data-lang="en" hidden>The receiver uses the Java standard library and Android APIs. The JDK and Android SDK build, align, and sign the APK.</span></dd>
         </div>
@@ -133,10 +138,18 @@
             <dt><span data-lang="zh-CN">系统快捷操作</span><span data-lang="en" hidden>System shortcuts</span></dt>
             <dd><span data-lang="zh-CN">默认 <kbd>F9</kbd> 返回上一级，<kbd>F10</kbd> 回到安卓主屏。</span><span data-lang="en" hidden>By default, <kbd>F9</kbd> goes back and <kbd>F10</kbd> returns to the Android home screen.</span></dd>
           </div>
+          <div>
+            <dt><span data-lang="zh-CN">媒体与音量</span><span data-lang="en" hidden>Media and volume</span></dt>
+            <dd><span data-lang="zh-CN">默认 <kbd>F9</kbd> 降低媒体音量，<kbd>F10</kbd> 提高媒体音量。</span><span data-lang="en" hidden>By default, <kbd>F9</kbd> lowers media volume and <kbd>F10</kbd> raises it.</span></dd>
+          </div>
+          <div>
+            <dt><span data-lang="zh-CN">自定义映射</span><span data-lang="en" hidden>Custom mapping</span></dt>
+            <dd><span data-lang="zh-CN">分别给两枚快捷键分配任意手势或系统操作，包括播放 / 暂停。</span><span data-lang="en" hidden>Assign either key to any swipe or system action, including play/pause.</span></dd>
+          </div>
         </dl>
         <p class="mode-note">
-          <span data-lang="zh-CN">使用时请保持手机亮屏并解锁。慢速阅读与系统快捷操作需要两端更新至 v1.6.0 或更新版本。</span>
-          <span data-lang="en" hidden>Keep the phone on and unlocked while using the remote. Slow reading and system shortcuts require v1.6.0 or later on both devices.</span>
+          <span data-lang="zh-CN">使用手势时请保持手机亮屏并解锁。媒体操作和电量读取需要 v1.7.0 安卓接收端。</span>
+          <span data-lang="en" hidden>Keep the phone on and unlocked for gestures. Media actions and battery readings require the v1.7.0 Android receiver.</span>
         </p>
       </div>
     </section>

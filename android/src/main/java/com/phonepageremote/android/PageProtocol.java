@@ -5,7 +5,9 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.LongSupplier;
 
@@ -18,6 +20,7 @@ final class PageProtocol {
     static final UUID CHALLENGE = UUID.fromString("0054e118-e465-4b7f-85e7-1b0963092302");
     static final UUID COMMAND = UUID.fromString("0054e118-e465-4b7f-85e7-1b0963092303");
     static final UUID PAIR = UUID.fromString("0054e118-e465-4b7f-85e7-1b0963092304");
+    static final UUID TELEMETRY = UUID.fromString("0054e118-e465-4b7f-85e7-1b0963092305");
     static final int KEY_LENGTH = 16;
     static final int INVALID = -1;
     static final int PING = 0;
@@ -29,6 +32,12 @@ final class PageProtocol {
     static final int SLOW_DOWN = 6;
     static final int BACK = 7;
     static final int HOME = 8;
+    static final int VOLUME_UP = 9;
+    static final int VOLUME_DOWN = 10;
+    static final int MEDIA_TOGGLE = 11;
+    private static final int TELEMETRY_VERSION = 1;
+    static final int UNKNOWN_BATTERY = 255;
+    private static final int FLAG_CHARGING = 1;
     private static final int TAG_LENGTH = 16;
     private static final long VALID_MS = 15_000L;
 
@@ -36,6 +45,8 @@ final class PageProtocol {
     private final SecureRandom random = new SecureRandom();
     private final LongSupplier now;
     private final Map<String, Challenge> pending = new HashMap<>();
+
+    private final Set<String> authenticated = new HashSet<>();
 
     PageProtocol(byte[] key, LongSupplier now) {
         this.now = now;
@@ -75,22 +86,64 @@ final class PageProtocol {
             return INVALID;
         }
         int command = value[0] & 0xff;
-        if (command > HOME) {
+        if (command > MEDIA_TOGGLE) {
             return INVALID;
         }
         mac.update(challenge.value);
         mac.update(value[0]);
         byte[] expected = Arrays.copyOf(mac.doFinal(), TAG_LENGTH);
-        return MessageDigest.isEqual(expected, Arrays.copyOfRange(value, 1, value.length))
-                ? command : INVALID;
+        if (!MessageDigest.isEqual(expected, Arrays.copyOfRange(value, 1, value.length))) {
+            return INVALID;
+        }
+        authenticated.add(address);
+        return command;
     }
 
     void invalidate(String address) {
         pending.remove(address);
     }
 
+    boolean isAuthenticated(String address) {
+        return authenticated.contains(address);
+    }
+
+    void disconnect(String address) {
+        invalidate(address);
+        authenticated.remove(address);
+    }
+
     void clear() {
         pending.clear();
+        authenticated.clear();
+    }
+
+    // Three bytes: format version, percent (255 = unavailable), charging flags.
+    static byte[] encodeTelemetry(int level, int scale, boolean charging) {
+        int percent = scale > 0 && level >= 0 && level <= scale
+                ? (int) (100L * level / scale) : UNKNOWN_BATTERY;
+        return new byte[] { TELEMETRY_VERSION, (byte) percent, (byte) (charging ? FLAG_CHARGING : 0) };
+    }
+
+    static Telemetry decodeTelemetry(byte[] value) {
+        if (value == null || value.length != 3 || value[0] != TELEMETRY_VERSION
+                || (value[2] & ~FLAG_CHARGING) != 0) {
+            return null;
+        }
+        int percent = value[1] & 0xff;
+        if (percent > 100 && percent != UNKNOWN_BATTERY) {
+            return null;
+        }
+        return new Telemetry(percent, (value[2] & FLAG_CHARGING) != 0);
+    }
+
+    static final class Telemetry {
+        final int percent;
+        final boolean charging;
+
+        Telemetry(int percent, boolean charging) {
+            this.percent = percent;
+            this.charging = charging;
+        }
     }
 
     private static final class Challenge {

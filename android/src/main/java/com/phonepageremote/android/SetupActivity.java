@@ -80,6 +80,7 @@ public final class SetupActivity extends Activity {
         super.onPause();
     }
 
+    @SuppressWarnings("deprecation") // Keep platform-only inset handling while targeting API 36.
     private void makeContent() {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(ui.color(R.color.page));

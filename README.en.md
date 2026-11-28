@@ -4,6 +4,13 @@
 
 Use a Windows keyboard to turn pages, browse short videos, scroll through articles, and control Android navigation over Bluetooth Low Energy. You can remap both keys and enable global shortcuts. Both apps work offline.
 
+## What's new in v1.7.0
+
+- In **Media and volume** mode, F9 lowers media volume and F10 raises it. In **Custom mapping**, assign each key independently to a horizontal swipe, vertical swipe, slow scroll, Back, Home, volume change, or play/pause. Windows saves both the shortcuts and their actions.
+- The scan list shows each receiver's Bluetooth advertisement signal. When connected, Windows shows the latest advertisement signal and refreshes the phone's battery level and charging state. Missing readings appear as `--`.
+- Expand **Connection diagnostics** to view, copy, or clear the last 100 scan, pairing, connection, reconnect, and command events. Windows keeps the log in memory.
+- The existing gestures, system shortcuts, and pairing work with mixed v1.6.0 and v1.7.0 installations. Media actions and battery readings require the v1.7.0 Android receiver.
+
 ## What's new in v1.6.0
 
 | Windows mode | Default F9 | Default F10 |
@@ -37,6 +44,7 @@ If the phone changes its key and Windows reports that authentication failed, che
 
 - On Windows, run `./windows/build.ps1` in PowerShell. It uses the Go installation under `.toolchain/go` when available and otherwise uses Go 1.27.3 or later from PATH. The script uses the MyGO v0.1.3 compiler to generate the gesture mapping, runs `go test -timeout 30s ./...` and `go vet ./...`, and writes the EXE to `dist/`. The desktop app uses MyGo, WebView2, and WinRT BLE.
 - Run `./android/build.ps1` with JDK 11 or later, Android SDK Platform 36, and Build Tools 36.0.0. The script runs the three JVM test suites and uses AAPT2, javac, D8, zipalign, and apksigner to build and verify the debug APK. See the [Android build notes in Chinese](android/README.md).
+- From the repository root, run `powershell -ExecutionPolicy Bypass -File .\scripts\release-check.ps1` to build and test both apps, check version consistency, and verify the release APK's signature and alignment. The script writes the EXE, APK, and `SHA256SUMS.txt` to `dist/`.
 - CI runs the same scripts and uploads the EXE and APK as artifacts. Before publishing a tag, configure the repository Actions secret `ANDROID_DEBUG_KEYSTORE_BASE64` with the Base64-encoded `page-remote-debug.p12` used for previous releases. The release workflow checks the resulting signing certificate against v1.4.0 so existing installations can upgrade. Regular CI builds use a temporary debug key.
 
 ## GitHub Pages

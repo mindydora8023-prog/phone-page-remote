@@ -24,6 +24,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.media.AudioManager;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -31,6 +33,7 @@ import android.os.Looper;
 import android.os.ParcelUuid;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.KeyEvent;
 
 import java.io.IOException;
 import java.util.Arrays;
@@ -258,6 +261,36 @@ public final class ReceiverService extends Service {
         super.onDestroy();
     }
 
+    private byte[] batteryTelemetry() {
+        Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (battery == null) {
+            return PageProtocol.encodeTelemetry(-1, -1, false);
+        }
+        int status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN);
+        return PageProtocol.encodeTelemetry(battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1),
+                battery.getIntExtra(BatteryManager.EXTRA_SCALE, -1),
+                status == BatteryManager.BATTERY_STATUS_CHARGING);
+    }
+
+    private boolean dispatchAudio(int command) {
+        AudioManager audio = getSystemService(AudioManager.class);
+        if (audio == null) {
+            return false;
+        }
+        try {
+            if (command == PageProtocol.MEDIA_TOGGLE) {
+                audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+                audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+            } else {
+                int direction = command == PageProtocol.VOLUME_UP ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI);
+            }
+            return true;
+        } catch (IllegalStateException | SecurityException e) {
+            return false;
+        }
+    }
+
     private final class Session {
         final PageProtocol protocol;
         private final BluetoothLeAdvertiser advertiser;
@@ -317,7 +350,7 @@ public final class ReceiverService extends Service {
                         return;
                     }
                     String address = device.getAddress();
-                    protocol.invalidate(address);
+                    protocol.disconnect(address);
                     if (result == BluetoothGatt.GATT_SUCCESS && nextState == BluetoothProfile.STATE_CONNECTED) {
                         connected.add(address);
                     } else {
@@ -378,6 +411,8 @@ public final class ReceiverService extends Service {
             service.addCharacteristic(new BluetoothGattCharacteristic(PageProtocol.PAIR,
                     BluetoothGattCharacteristic.PROPERTY_READ | BluetoothGattCharacteristic.PROPERTY_WRITE,
                     BluetoothGattCharacteristic.PERMISSION_READ | BluetoothGattCharacteristic.PERMISSION_WRITE));
+            service.addCharacteristic(new BluetoothGattCharacteristic(PageProtocol.TELEMETRY,
+                    BluetoothGattCharacteristic.PROPERTY_READ, BluetoothGattCharacteristic.PERMISSION_READ));
             if (server.addService(service)) {
                 main.postDelayed(timeout, START_TIMEOUT_MS);
             } else {
@@ -417,6 +452,17 @@ public final class ReceiverService extends Service {
                 return;
             }
             String address = device.getAddress();
+            if (PageProtocol.TELEMETRY.equals(characteristic.getUuid())) {
+                if (offset != 0) {
+                    respond(device, requestId, BluetoothGatt.GATT_INVALID_OFFSET, null);
+                } else if (ready && connected.contains(address) && protocol.isAuthenticated(address)) {
+                    respond(device, requestId, BluetoothGatt.GATT_SUCCESS, batteryTelemetry());
+                } else {
+                    // Authentication is handled by PageProtocol; avoid triggering OS pairing.
+                    respond(device, requestId, ATT_UNLIKELY_ERROR, null);
+                }
+                return;
+            }
             protocol.invalidate(address);
             if (offset != 0) {
                 respond(device, requestId, BluetoothGatt.GATT_INVALID_OFFSET, null);
@@ -467,6 +513,8 @@ public final class ReceiverService extends Service {
                     result = BluetoothGatt.GATT_SUCCESS;
                 } else if (command < 0) {
                     result = ATT_UNLIKELY_ERROR;
+                } else if (command >= PageProtocol.VOLUME_UP) {
+                    result = dispatchAudio(command) ? BluetoothGatt.GATT_SUCCESS : ATT_UNLIKELY_ERROR;
                 } else if (!PageGestureService.isConnected()) {
                     result = ATT_GESTURE_OFF;
                 } else {

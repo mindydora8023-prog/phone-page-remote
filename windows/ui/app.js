@@ -1,22 +1,26 @@
 const $ = (id) => document.getElementById(id);
 const call = (method, ...args) => window.mygo.call(`Remote.${method}`, ...args);
-const modeDirections = {
-  reading: ["right", "left"],
-  "reading-rtl": ["left", "right"],
-  video: ["down", "up"],
-  "video-reversed": ["up", "down"],
-  "slow-reading": ["slow-down", "slow-up"],
-  system: ["back", "home"],
+const actions = {
+  swipe_right: { label: "上一页", hint: "手指右滑", angle: 0 },
+  swipe_left: { label: "下一页", hint: "手指左滑", angle: 180 },
+  swipe_up: { label: "手指上滑", angle: -90 },
+  swipe_down: { label: "手指下滑", angle: 90 },
+  scroll_up: { label: "向上慢滚", hint: "手指缓慢下滑", angle: 90 },
+  scroll_down: { label: "向下慢滚", hint: "手指缓慢上滑", angle: -90 },
+  back: { label: "返回上一级", hint: "Android 系统返回", angle: 180 },
+  home: { label: "回到主屏", hint: "Android 主屏幕", icon: "home" },
+  volume_down: { label: "降低音量", hint: "媒体音量", icon: "audio", glyph: "−" },
+  volume_up: { label: "提高音量", hint: "媒体音量", icon: "audio", glyph: "+" },
+  media_toggle: { label: "播放 / 暂停", hint: "媒体播放", icon: "audio", glyph: "⏯︎" },
 };
-const direction = {
-  right: [0, "\u624b\u6307\u53f3\u6ed1"], left: [180, "\u624b\u6307\u5de6\u6ed1"],
-  up: [-90, "\u624b\u6307\u4e0a\u6ed1"], down: [90, "\u624b\u6307\u4e0b\u6ed1"],
-  "slow-up": [-90, "\u624b\u6307\u7f13\u6162\u4e0a\u6ed1", "\u5411\u4e0b\u6eda\u52a8"],
-  "slow-down": [90, "\u624b\u6307\u7f13\u6162\u4e0b\u6ed1", "\u5411\u4e0a\u6eda\u52a8"],
-  back: [180, "Android \u7cfb\u7edf\u8fd4\u56de", "\u8fd4\u56de\u4e0a\u4e00\u7ea7"],
-  home: [0, "Android \u4e3b\u5c4f\u5e55", "\u56de\u5230\u4e3b\u5c4f"],
-};
-const pageLabels = ["\u4e0a\u4e00\u9875", "\u4e0b\u4e00\u9875"];
+const pageLabels = ["上一页", "下一页"];
+const swipePresets = new Set(["reading", "reading-rtl", "video", "video-reversed"]);
+const signalLabels = { good: "良", fair: "中", weak: "弱" };
+
+function signalText(signal) {
+  return signal ? `${signal.dbm} dBm · ${signalLabels[signal.quality]}` : "--";
+}
+
 const phases = {
   scanning: "\u626b\u63cf\u4e2d", connecting: "\u8fde\u63a5\u4e2d", disconnecting: "\u6b63\u5728\u65ad\u5f00",
   pairing: "\u914d\u5bf9\u4e2d", reconnecting: "\u81ea\u52a8\u91cd\u8fde\u4e2d",
@@ -27,14 +31,17 @@ let editing = false;
 let renderVersion = 0;
 let phoneList = "";
 let pulseTimer;
+let logVersion = 0;
+let logText = "";
 
 // Keycap labels used to switch size on a character-count cutoff, so "PageUp" and
 // "PageDown" landed on unrelated sizes. Both keycaps now share ONE size: the
 // largest that still fits the longer of the two labels.
 const keyCanvas = document.createElement("canvas");
 const keyContext = keyCanvas.getContext("2d");
-const keySizes = [64, 60, 56, 52, 48, 44, 40, 36, 32, 28, 24, 20, 16];
-const keyFont = (size) => `800 ${size}px "Helvetica Neue",Helvetica,Arial,"Microsoft YaHei UI",sans-serif`;
+const rootStyle = getComputedStyle(document.documentElement);
+const keySizes = rootStyle.getPropertyValue("--key-fit-sizes").trim().split(/\s+/).map(parseFloat);
+const keyFont = (size) => `800 ${size}px ${rootStyle.getPropertyValue("--font")}`;
 
 // Horizontal room a label has inside one key, in CSS pixels. The arrow sits
 // above the label, so only a row layout has to give up width for it.
@@ -47,25 +54,27 @@ function keyRoom(card) {
     const arrow = card.querySelector(".direction");
     beside = (parseFloat(style.columnGap) || 0) + (arrow ? arrow.getBoundingClientRect().width : 0);
   }
-  return Math.max(24, card.clientWidth - padding - beside - 4);
+  return card.clientWidth - padding - beside;
 }
 
 // Largest size from the scale whose rendered width fits `room`.
-function sizeThatFits(text, room) {
-  if (!keyContext || room <= 0) return keySizes[keySizes.length - 1];
-  for (const size of keySizes) {
+function sizeThatFits(text, room, sizes) {
+  if (!keyContext || room <= 0) return sizes.at(-1);
+  for (const size of sizes) {
     keyContext.font = keyFont(size);
     if (keyContext.measureText(text).width <= room) return size;
   }
-  return keySizes[keySizes.length - 1];
+  return sizes.at(-1);
 }
 
 // One size for both cards, so the two labels never look unrelated.
 function sharedKeycapSize(labels) {
   const room = Math.min(keyRoom($("prev-send")), keyRoom($("next-send")));
-  if (room <= 0) return keySizes[0]; // not laid out yet: keep the default, fix on the next tick
-  let size = keySizes[0];
-  for (const label of labels) size = Math.min(size, sizeThatFits(label, room));
+  const rem = parseFloat(rootStyle.fontSize);
+  const sizes = keySizes.map((size) => size * rem);
+  if (room <= 0) return sizes[0];
+  let size = sizes[0];
+  for (const label of labels) size = Math.min(size, sizeThatFits(label, room, sizes));
   return size;
 }
 
@@ -96,6 +105,11 @@ function render(next) {
   $("connected").dataset.online = connected;
   $("device-caption").textContent = reconnecting ? "\u4e0a\u6b21\u8fde\u63a5" : "\u5f53\u524d\u624b\u673a";
   $("device").textContent = state.device || state.reconnectingTo || "";
+  $("telemetry").hidden = !connected;
+  const battery = state.battery;
+  const batteryPercent = battery?.percent <= 100 ? `${battery.percent}%` : "--";
+  $("battery").textContent = `电量 ${batteryPercent}${battery?.charging ? " · 充电中" : ""}`;
+  $("signal").textContent = `信号 ${signalText(state.signal)}`;
   $("disconnect").disabled = busy && !reconnecting;
   $("disconnect").textContent = reconnecting ? "\u53d6\u6d88\u91cd\u8fde" : "\u65ad\u5f00";
   $("message").hidden = !state.message;
@@ -120,12 +134,19 @@ function render(next) {
   if (list !== phoneList) {
     phoneList = list;
     const selected = $("phones").value;
-    $("phones").replaceChildren(...state.phones.map((phone) => new Option(`${phone.name} \u00b7 ${phone.id.slice(6, 12)}`, phone.id)));
+    $("phones").replaceChildren(...state.phones.map((phone) =>
+      new Option(`${phone.name} · ${signalText(phone.signal)} · ${phone.id.slice(6, 12)}`, phone.id)));
     if (state.phones.some((phone) => phone.id === selected)) $("phones").value = selected;
   }
 
   $("mode").disabled = Boolean(capture || editing);
   $("mode").value = state.settings.mode;
+  const custom = state.settings.mode === "custom";
+  const showAction = custom || state.settings.mode === "media";
+  $("custom-mapping").hidden = !custom;
+  $("prev-action").value = state.settings.actionA;
+  $("next-action").value = state.settings.actionB;
+  $("prev-action").disabled = $("next-action").disabled = Boolean(capture || editing);
   const labels = ["prev", "next"].map((action) => (state.settings[action] || "").replace("Super", "Win"));
   const keycap = sharedKeycapSize(labels);
   ["prev", "next"].forEach((action, i) => {
@@ -135,13 +156,23 @@ function render(next) {
     kbd.textContent = text;
     kbd.classList.toggle("combo", text.includes("+"));
     kbd.style.setProperty("--kbd-size", `${keycap}px`);
-    const motion = modeDirections[state.settings.mode][i];
-    const [angle, hint, label = pageLabels[i]] = direction[motion];
+    const { angle = 0, hint, label: mappedLabel, icon = "arrow", glyph = "" } = actions[state.actions[i]];
+    const paging = swipePresets.has(state.settings.mode);
+    const label = paging ? pageLabels[i] : mappedLabel;
     send.style.setProperty("--angle", `${angle}deg`);
-    send.querySelector(".direction").dataset.icon = motion === "home" ? "home" : "arrow";
-    $(`${action}-label`).textContent = label;
-    $(`${action}-direction`).textContent = hint;
-    send.setAttribute("aria-label", `\u8bd5\u53d1${label}`);
+    const direction = send.querySelector(".direction");
+    direction.dataset.icon = icon;
+    direction.textContent = glyph;
+    const keyAction = $(`${action}-key-action`);
+    keyAction.textContent = label;
+    keyAction.hidden = !showAction;
+    const footerLabel = $(`${action}-label`);
+    footerLabel.textContent = label;
+    footerLabel.hidden = showAction;
+    const footerHint = $(`${action}-direction`);
+    footerHint.textContent = hint || (paging ? mappedLabel : "");
+    footerHint.hidden = !footerHint.textContent;
+    send.setAttribute("aria-label", `试发${label}（${text}）`);
     send.disabled = !connected || busy || Boolean(capture || editing);
     const edit = $(`${action}-edit`);
     edit.setAttribute("aria-label", `\u4fee\u6539${label}\u5feb\u6377\u952e`);
@@ -164,7 +195,45 @@ function render(next) {
 async function refresh() {
   const version = ++renderVersion;
   const next = await call("State");
-  if (version === renderVersion) render(next);
+  if (version !== renderVersion) return;
+  render(next);
+  if ($("diagnostics").open) await refreshDiagnostics();
+}
+
+const diagnosticLabels = {
+  info: "信息", warn: "警告", error: "错误",
+  scan: "扫描", connect: "连接", pair: "配对", reconnect: "重连",
+  command: "指令", telemetry: "遥测", settings: "设置",
+};
+
+async function refreshDiagnostics() {
+  const version = ++logVersion;
+  const entries = await call("Diagnostics");
+  if (version !== logVersion || !$("diagnostics").open) return;
+  const text = entries.map(({ timestamp, level, category, message, latencyMs }) => {
+    const time = new Date(timestamp).toLocaleTimeString("zh-CN", { hour12: false });
+    const latency = latencyMs == null ? "" : ` · ${latencyMs} ms`;
+    return `${time}  [${diagnosticLabels[level]}] [${diagnosticLabels[category]}] ${message}${latency}`;
+  }).join("\n");
+  const log = $("log");
+  if (text !== logText) {
+    const atBottom = Math.ceil(log.scrollTop + log.clientHeight) >= log.scrollHeight;
+    log.textContent = logText = text;
+    log.hidden = !entries.length;
+    if (atBottom) log.scrollTop = log.scrollHeight;
+  }
+  $("log-empty").hidden = Boolean(entries.length);
+  $("copy-log").disabled = $("clear-log").disabled = !entries.length;
+}
+
+async function changeLog(method, message) {
+  try {
+    await call(method);
+    await refreshDiagnostics();
+    $("log-notice").textContent = message;
+  } catch (error) {
+    showError(error);
+  }
 }
 
 function showError(error) {
@@ -258,7 +327,7 @@ document.addEventListener("keydown", (event) => {
     if (key && !event.repeat && !event.isComposing) void finishCapture(key === "Escape" ? "" : key);
     return;
   }
-  if (!state?.device || state.global || event.target.closest("input,select") || event.isComposing) return;
+  if (!state?.device || state.global || event.target.closest("input,select,pre,summary") || event.isComposing) return;
   const action = key === state.settings.prev ? "prev" : key === state.settings.next ? "next" : "";
   if (!action) return;
   event.preventDefault();
@@ -277,7 +346,17 @@ $("forget").onclick = () => change("ForgetSecret");
 $("pair-device").onclick = () => change("Pair", $("phones").value);
 $("mode").onchange = () => change("SetMode", $("mode").value);
 $("global").onclick = () => change("SetGlobal", !state.global);
+$("diagnostics").ontoggle = () => {
+  $("log-notice").textContent = "";
+  if ($("diagnostics").open) void refreshDiagnostics().catch(showError);
+};
+$("copy-log").onclick = () => changeLog("CopyDiagnostics", "已复制。");
+$("clear-log").onclick = () => changeLog("ClearDiagnostics", "已清空。");
 for (const action of ["prev", "next"]) {
+  const select = $(`${action}-action`);
+  select.replaceChildren(...Object.entries(actions).map(([id, { label, hint }]) =>
+    new Option(id.startsWith("swipe_") && hint ? `${label} · ${hint}` : label, id)));
+  select.onchange = () => change("SetAction", action, select.value);
   $(`${action}-send`).onclick = () => change("Send", action);
   $(`${action}-edit`).onclick = () => { $("alert").hidden = true; void startCapture(action); };
 }

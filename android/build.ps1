@@ -1,6 +1,8 @@
 param(
     [string] $SdkRoot = $env:ANDROID_SDK_ROOT,
-    [string] $JdkHome = $env:JAVA_HOME
+    [string] $JdkHome = $env:JAVA_HOME,
+    [string] $VerifyApk,
+    [string] $ExpectedVersion
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,8 +17,11 @@ if ($SdkRoot) {
     $buildTools = Join-Path $toolchain 'build-tools_r36_windows.zip.expanded\android-16'
 }
 if (-not $JdkHome) {
-    $javaProperty = & java -XshowSettings:properties -version 2>&1 |
-        ForEach-Object { $_.ToString() } | Select-String '^\s*java\.home = (.+)$' | Select-Object -First 1
+    # java prints its settings to stderr even when it succeeds.
+    $javaProperty = & {
+        $ErrorActionPreference = 'Continue'
+        & java -XshowSettings:properties -version 2>&1
+    } | ForEach-Object { $_.ToString() } | Select-String '^\s*java\.home = (.+)$' | Select-Object -First 1
     if (-not $javaProperty) { throw 'Set JAVA_HOME to a JDK (11 or later).' }
     $JdkHome = $javaProperty.Matches[0].Groups[1].Value
 }
@@ -35,6 +40,18 @@ foreach ($path in @($androidJar, $java, $javac, $keytool, $jar, $aapt2, $d8, $zi
 function Invoke-Tool([string] $Tool, [string[]] $Arguments) {
     & $Tool @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$(Split-Path -Leaf $Tool) exited with code $LASTEXITCODE" }
+}
+
+function Confirm-Apk([string] $Path, [string] $Version) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "APK missing: $Path" }
+    Invoke-Tool $signer @('verify', '--verbose', '--print-certs', $Path)
+    Invoke-Tool $zipalign @('-c', '-P', '16', '4', $Path)
+    if ($Version) {
+        $badging = & $aapt2 dump badging $Path
+        if ($LASTEXITCODE -ne 0) { throw 'Could not read the APK version.' }
+        $versionPattern = "^package:.*\bversionName='$([regex]::Escape($Version))'"
+        if (-not ($badging -match $versionPattern)) { throw "Expected APK versionName $Version." }
+    }
 }
 
 $source = Join-Path $project 'src\main'
@@ -62,10 +79,15 @@ $keystore = Join-Path $toolchain 'page-remote-debug.p12'
 $priorJdk = $env:JAVA_HOME
 $env:JAVA_HOME = $JdkHome
 try {
+    if ($VerifyApk) {
+        Confirm-Apk $VerifyApk $ExpectedVersion
+        return
+    }
+
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Force -Recurse }
     New-Item -ItemType Directory -Force -Path $classes, $testClasses, $dex, $output, $toolchain | Out-Null
 
-    Invoke-Tool $javac @('--release', '8', '-encoding', 'UTF-8', '-d', $testClasses, $protocol, $protocolTest,
+    Invoke-Tool $javac @('--release', '8', '-Xlint:all', '-encoding', 'UTF-8', '-d', $testClasses, $protocol, $protocolTest,
         $setupState, $setupStateTest, $pairRequest, $pairRequestTest)
     Invoke-Tool $java @('-cp', $testClasses, 'com.phonepageremote.android.PageProtocolTest')
     Invoke-Tool $java @('-cp', $testClasses, 'com.phonepageremote.android.SetupStateTest')
@@ -93,8 +115,7 @@ try {
     Invoke-Tool $signer @('sign', '--ks', $keystore, '--ks-key-alias', 'androiddebugkey',
         '--ks-pass', 'pass:android', '--key-pass', 'pass:android', '--v4-signing-enabled', 'false',
         '--out', $pending, $aligned)
-    Invoke-Tool $signer @('verify', '--verbose', '--print-certs', $pending)
-    Invoke-Tool $zipalign @('-c', '-P', '16', '4', $pending)
+    Confirm-Apk $pending $ExpectedVersion
     Move-Item -LiteralPath $pending -Destination $apk -Force
     Get-FileHash -LiteralPath $apk -Algorithm SHA256 | Format-List
 } finally {

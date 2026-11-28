@@ -58,12 +58,22 @@ package gesture
  /*line mode.gen.go:58:1*/							}
  /*line mode.mygo:5:10*/							__mygo_expr_0 = __mygo_expr_6
 						} else {
-							__mygo_expr_0 = 0
- /*line mode.gen.go:62:1*/						}
+							if mode == "media" {
+ /*line mode.mygo:19:10*/								var __mygo_expr_7 int
+								if action == "next" {
+									__mygo_expr_7 = 9
+								} else {
+									__mygo_expr_7 = 10
+ /*line mode.gen.go:67:1*/								}
+ /*line mode.mygo:5:10*/								__mygo_expr_0 = __mygo_expr_7
+							} else {
+								__mygo_expr_0 = 0
+ /*line mode.gen.go:71:1*/							}
+						}
 					}
 				}
 			}
 		}
 	}
  /*line mode.mygo:5:10*/	return __mygo_expr_0
- /*line mode.gen.go:69:1*/}
+ /*line mode.gen.go:79:1*/}

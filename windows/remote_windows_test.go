@@ -220,7 +220,7 @@ func TestCorruptStoredKeyIsIgnored(t *testing.T) {
 func TestGestureModes(t *testing.T) {
 	for mode, want := range map[string][2]int{
 		"reading": {2, 1}, "reading-rtl": {1, 2}, "video": {4, 3}, "video-reversed": {3, 4},
-		"slow-reading": {6, 5}, "system": {7, 8},
+		"slow-reading": {6, 5}, "system": {7, 8}, "media": {10, 9},
 		"unknown": {0, 0},
 	} {
 		got := [2]int{gesture.Command(mode, "prev"), gesture.Command(mode, "next")}
@@ -287,7 +287,8 @@ func TestSettingsPersistAndRejectDuplicate(t *testing.T) {
 		}
 		restored := newRemote(path)
 		t.Cleanup(func() { close(restored.ble.jobs) })
-		want := preferences{Mode: mode, Prev: "Ctrl+Shift+K", Next: "F10", AutoReconnect: true}
+		want := preferences{Mode: mode, Prev: "Ctrl+Shift+K", Next: "F10",
+			ActionA: defaultActionA, ActionB: defaultActionB, AutoReconnect: true}
 		if got := restored.State().Settings; got != want {
 			t.Errorf("loaded %+v, want %+v", got, want)
 		}

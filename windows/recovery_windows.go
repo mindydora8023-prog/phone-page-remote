@@ -40,6 +40,9 @@ func (r *Remote) checkLink(worker *bleWorker) {
 	missed := err != nil || status == bluetooth.BluetoothConnectionStatusDisconnected
 	confirmed := missed && link.missedStatus
 	link.missedStatus = missed
+	if !missed {
+		r.refreshTelemetry(link)
+	}
 	if !confirmed {
 		return
 	}
@@ -60,6 +63,8 @@ func (r *Remote) linkLostLocked(link *bleLink, action string, command byte, outc
 		return
 	}
 	r.state.Device = ""
+	r.state.Battery, r.state.Signal = nil, nil
+	r.diagnostics.add("warn", "connect", "蓝牙连接意外断开")
 	if !r.state.Settings.AutoReconnect {
 		r.state.Phase = "disconnecting"
 		r.setMessage("蓝牙连接已断开。请重新扫描或手动连接。"+outcome.note(), true)
@@ -80,6 +85,7 @@ func (r *Remote) cancelRecoveryLocked() bool {
 		return false
 	}
 	r.state.ReconnectingTo = ""
+	r.diagnostics.add("info", "reconnect", "已取消自动重连")
 	return true
 }
 
@@ -93,12 +99,14 @@ func (r *Remote) recoverLink(retry *reconnect.Session, target phone, secret [16]
 		}
 		attempt := fmt.Sprintf("第 %d/%d 次", progress.Attempt, reconnect.MaxAttempts)
 		if progress.Delay > 0 {
+			r.diagnostics.add("info", "reconnect", fmt.Sprintf("%s重连将在 %d 秒后开始", attempt, progress.Delay/time.Second))
 			r.setMessage(fmt.Sprintf("蓝牙连接已断开，%d 秒后进行%s重连。", progress.Delay/time.Second, attempt)+outcome.note(), false)
 		} else {
+			r.diagnostics.add("info", "reconnect", "开始"+attempt+"重连")
 			r.setMessage("正在进行"+attempt+"重连…"+outcome.note(), false)
 		}
 	}, func(ctx context.Context, number int) error {
-		return r.ble.runContext(ctx, func() error {
+		err := r.ble.runContext(ctx, func() error {
 			attemptCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
 			candidate := target
@@ -107,7 +115,14 @@ func (r *Remote) recoverLink(retry *reconnect.Session, target phone, secret [16]
 				// Android may have rotated its advertising address. Try a new
 				// one only when the scan has a single receiver, and authenticate
 				// it using the existing key before accepting the connection.
-				phones, _ = scanPhones(attemptCtx, 3*time.Second)
+				r.diagnostics.add("info", "scan", "重连前重新扫描接收端")
+				var scanErr error
+				phones, scanErr = scanPhones(attemptCtx, 3*time.Second)
+				if scanErr != nil {
+					r.diagnostics.add("warn", "scan", "重连扫描未完成")
+				} else {
+					r.diagnostics.add("info", "scan", fmt.Sprintf("重连扫描完成，发现 %d 台接收端", len(phones)))
+				}
 				if len(phones) == 1 {
 					candidate = phones[0]
 				}
@@ -121,7 +136,7 @@ func (r *Remote) recoverLink(retry *reconnect.Session, target phone, secret [16]
 			if replayed {
 				// Preserve the fast recovery path for a command that never
 				// reached its write. Later attempts only restore the link.
-				sendErr = fresh.send(attemptCtx, command)
+				sendErr = fresh.send(attemptCtx, command, &r.diagnostics)
 				if sendErr != nil && !errors.Is(sendErr, errPhoneRejected) {
 					var notSent unsentError
 					if !errors.As(sendErr, &notSent) {
@@ -139,6 +154,8 @@ func (r *Remote) recoverLink(retry *reconnect.Session, target phone, secret [16]
 			}
 			r.ble.link = fresh
 			r.state.Phase, r.state.Device, r.state.ReconnectingTo = "", candidate.Name, ""
+			r.diagnostics.add("info", "reconnect", fmt.Sprintf("第 %d 次重连成功", number))
+			r.setSignalLocked(candidate.Signal)
 			if candidate.ID != target.ID {
 				r.state.Phones = phones
 			}
@@ -152,6 +169,16 @@ func (r *Remote) recoverLink(retry *reconnect.Session, target phone, secret [16]
 			r.mu.Unlock()
 			return nil
 		})
+		r.mu.Lock()
+		if err != nil && r.recovery.Active() == retry {
+			message := fmt.Sprintf("第 %d 次重连失败", number)
+			if errors.Is(err, errPhoneRejected) {
+				message += "，手机拒绝连接验证"
+			}
+			r.diagnostics.add("warn", "reconnect", message)
+		}
+		r.mu.Unlock()
+		return err
 	})
 	if err == nil {
 		return
@@ -163,6 +190,7 @@ func (r *Remote) recoverLink(retry *reconnect.Session, target phone, secret [16]
 	}
 	r.state.ReconnectingTo = ""
 	r.state.Phase = "disconnecting"
+	r.diagnostics.add("error", "reconnect", "自动重连已用完全部尝试")
 	r.setMessage("自动重连未成功。请确认手机接收端正在运行，然后重新扫描。"+outcome.note(), true)
 	r.mu.Unlock()
 	r.finishLinkLoss()

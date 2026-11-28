@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -25,6 +26,8 @@ const challengeID = "{0054E118-E465-4B7F-85E7-1B0963092302}"
 const commandID = "{0054E118-E465-4B7F-85E7-1B0963092303}"
 const pairID = "{0054E118-E465-4B7F-85E7-1B0963092304}"
 
+const telemetryID = "{0054E118-E465-4B7F-85E7-1B0963092305}"
+
 var errPhoneRejected = errors.New("手机拒绝了此操作")
 
 // attGestureOff is the application ATT error ReceiverService answers with when
@@ -34,22 +37,28 @@ const attGestureOff = 0x80
 var errGestureOff = fmt.Errorf("%w：无障碍服务未开启", errPhoneRejected)
 
 type phone struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
+	ID      string          `json:"id"`
+	Name    string          `json:"name"`
+	Signal  *signalStrength `json:"signal,omitempty"`
 	address uint64
 	kind    bluetooth.BluetoothAddressType
 }
 
 type bleLink struct {
-	device       *bluetooth.BluetoothLEDevice
-	session      *gatt.GattSession
-	service      *gatt.GattDeviceService
-	challenge    *gatt.GattCharacteristic
-	command      *gatt.GattCharacteristic
-	pair         *gatt.GattCharacteristic
-	target       phone
-	secret       [16]byte
-	missedStatus bool
+	device                      *bluetooth.BluetoothLEDevice
+	session                     *gatt.GattSession
+	service                     *gatt.GattDeviceService
+	challenge                   *gatt.GattCharacteristic
+	command                     *gatt.GattCharacteristic
+	pair                        *gatt.GattCharacteristic
+	target                      phone
+	secret                      [16]byte
+	missedStatus                bool
+	telemetry                   *gatt.GattCharacteristic
+	lastTelemetry, telemetryDue time.Time
+	telemetryFailed             bool
+	advertisedRSSI              atomic.Int32 // dBm + 128; zero means no sample.
+	stopRSSI                    func()
 }
 
 // unsentError marks a failure that happened before the signed command left
@@ -124,22 +133,9 @@ func scanPhones(ctx context.Context, duration time.Duration) ([]phone, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	watcher, err := advertisement.NewBluetoothLEAdvertisementWatcher()
-	if err != nil {
-		return nil, err
-	}
-	defer watcher.Release()
-	if err := watcher.SetScanningMode(advertisement.BluetoothLEScanningModeActive); err != nil {
-		return nil, err
-	}
-
 	var mu sync.Mutex
 	found := make(map[string]phone)
-	guid := winrt.ParameterizedInstanceGUID(foundation.GUIDTypedEventHandler,
-		advertisement.SignatureBluetoothLEAdvertisementWatcher,
-		advertisement.SignatureBluetoothLEAdvertisementReceivedEventArgs)
-	received := foundation.NewTypedEventHandler(ole.NewGUID(guid), func(_ *foundation.TypedEventHandler, _, ptr unsafe.Pointer) {
-		args := (*advertisement.BluetoothLEAdvertisementReceivedEventArgs)(ptr)
+	watcher, stop, err := watchAdvertisements(advertisement.BluetoothLEScanningModeActive, func(args *advertisement.BluetoothLEAdvertisementReceivedEventArgs) {
 		adv, err := args.GetAdvertisement()
 		if err != nil || adv == nil {
 			return
@@ -165,18 +161,17 @@ func scanPhones(ctx context.Context, duration time.Duration) ([]phone, error) {
 		if name != "" {
 			item.Name = name
 		}
+		if dbm, err := args.GetRawSignalStrengthInDBm(); err == nil {
+			if quality := classifyRSSI(dbm); quality != "" {
+				item.Signal = &signalStrength{DBm: dbm, Quality: quality}
+			}
+		}
 		found[id] = item
 	})
-	defer received.Release()
-	token, err := watcher.AddReceived(received)
 	if err != nil {
 		return nil, err
 	}
-	defer watcher.RemoveReceived(token)
-	if err := watcher.Start(); err != nil {
-		return nil, err
-	}
-	defer watcher.Stop()
+	defer stop()
 
 	timer := time.NewTimer(duration)
 	defer timer.Stop()
@@ -209,6 +204,56 @@ func scanPhones(ctx context.Context, duration time.Duration) ([]phone, error) {
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	return list, nil
+}
+
+func watchAdvertisements(mode advertisement.BluetoothLEScanningMode, onReceive func(*advertisement.BluetoothLEAdvertisementReceivedEventArgs)) (*advertisement.BluetoothLEAdvertisementWatcher, func(), error) {
+	watcher, err := advertisement.NewBluetoothLEAdvertisementWatcher()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := watcher.SetScanningMode(mode); err != nil {
+		watcher.Release()
+		return nil, nil, err
+	}
+	guid := winrt.ParameterizedInstanceGUID(foundation.GUIDTypedEventHandler,
+		advertisement.SignatureBluetoothLEAdvertisementWatcher,
+		advertisement.SignatureBluetoothLEAdvertisementReceivedEventArgs)
+	received := foundation.NewTypedEventHandler(ole.NewGUID(guid), func(_ *foundation.TypedEventHandler, _, ptr unsafe.Pointer) {
+		onReceive((*advertisement.BluetoothLEAdvertisementReceivedEventArgs)(ptr))
+	})
+	token, err := watcher.AddReceived(received)
+	if err != nil {
+		received.Release()
+		watcher.Release()
+		return nil, nil, err
+	}
+	stop := func() {
+		_ = watcher.Stop()
+		_ = watcher.RemoveReceived(token)
+		received.Release()
+		watcher.Release()
+	}
+	if err := watcher.Start(); err != nil {
+		stop()
+		return nil, nil, err
+	}
+	return watcher, stop, nil
+}
+
+func (l *bleLink) trackRSSI() {
+	target := l.target
+	_, stop, err := watchAdvertisements(advertisement.BluetoothLEScanningModePassive, func(args *advertisement.BluetoothLEAdvertisementReceivedEventArgs) {
+		address, err := args.GetBluetoothAddress()
+		if err != nil || address != target.address || advertisementAddressType(args) != target.kind {
+			return
+		}
+		if dbm, err := args.GetRawSignalStrengthInDBm(); err == nil && classifyRSSI(dbm) != "" {
+			l.advertisedRSSI.Store(int32(dbm) + 128)
+		}
+	})
+	if err == nil {
+		l.stopRSSI = stop
+	}
 }
 
 func advertisementAddressType(args *advertisement.BluetoothLEAdvertisementReceivedEventArgs) bluetooth.BluetoothAddressType {
@@ -273,9 +318,10 @@ func openBLE(ctx context.Context, target phone, secret [16]byte) (*bleLink, erro
 	if err := link.discover(ctx); err != nil {
 		return nil, err
 	}
-	if err := link.send(ctx, 0); err != nil {
+	if err := link.send(ctx, 0, nil); err != nil {
 		return nil, err
 	}
+	link.trackRSSI()
 	ready = true
 	return link, nil
 }
@@ -483,6 +529,7 @@ func (l *bleLink) discoverCharacteristics(ctx context.Context) error {
 	challenge := syscall.GUID(*ole.NewGUID(challengeID))
 	command := syscall.GUID(*ole.NewGUID(commandID))
 	pair := syscall.GUID(*ole.NewGUID(pairID))
+	telemetry := syscall.GUID(*ole.NewGUID(telemetryID))
 	for i := uint32(0); i < count; i++ {
 		ptr, err := chars.GetAt(i)
 		if err != nil {
@@ -497,6 +544,8 @@ func (l *bleLink) discoverCharacteristics(ctx context.Context) error {
 			l.command = item
 		case err == nil && id == pair && l.pair == nil:
 			l.pair = item
+		case err == nil && id == telemetry && l.telemetry == nil:
+			l.telemetry = item
 		default:
 			item.Release()
 		}
@@ -534,6 +583,12 @@ func (l *bleLink) keepAlive(ctx context.Context) {
 }
 
 func (l *bleLink) close() {
+	if l.stopRSSI != nil {
+		l.stopRSSI()
+	}
+	if l.telemetry != nil {
+		l.telemetry.Release()
+	}
 	if l.pair != nil {
 		l.pair.Release()
 		l.pair = nil
@@ -558,7 +613,10 @@ func (l *bleLink) close() {
 	clear(l.secret[:])
 }
 
-func (l *bleLink) send(ctx context.Context, command byte) error {
+func (l *bleLink) send(ctx context.Context, command byte, log *diagnosticLog) error {
+	if log != nil {
+		log.add("info", "command", "发送 "+commandActions[command])
+	}
 	if err := ctx.Err(); err != nil {
 		return unsent(err)
 	}
@@ -604,17 +662,27 @@ func (l *bleLink) send(ctx context.Context, command byte) error {
 	if err := ctx.Err(); err != nil {
 		return unsent(err)
 	}
+	started := time.Now()
 	op, err := l.command.WriteValueWithOptionAsync(value, gatt.GattWriteOptionWriteWithResponse)
 	if err != nil {
 		return unsent(err)
 	}
 	defer op.Release()
-	if err := awaitWinRT(ctx, op, 5*time.Second); err != nil {
-		return err
+	err = awaitWinRT(ctx, op, 5*time.Second)
+	if err == nil {
+		// The WinRT enum is written inline to the result slot, not dereferenced.
+		status, resultErr := op.GetResults()
+		err = gattStatus(gatt.GattCommunicationStatus(uintptr(status)), resultErr)
 	}
-	// The WinRT enum is written inline to the result slot, not dereferenced.
-	status, err := op.GetResults()
-	return gattStatus(gatt.GattCommunicationStatus(uintptr(status)), err)
+	if err == nil {
+		l.requestTelemetry()
+		if log != nil {
+			log.add("info", "command", "GATT 已确认 "+commandActions[command], time.Since(started))
+		}
+	} else if log != nil && errors.Is(err, errPhoneRejected) {
+		log.add("warn", "command", "GATT 拒绝 "+commandActions[command], time.Since(started))
+	}
+	return err
 }
 
 // unsent wraps transport failures only: a phone that answered and said no has

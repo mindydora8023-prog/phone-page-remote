@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Same tokens as windows/ui/style.css, so both ends read as one product. -->
 <resources>
-    <color name="brand_blue">#002FA7</color>
-    <color name="brand_text">#002FA7</color>
+    <color name="klein_blue">#002FA7</color>
+    <color name="brand_blue">@color/klein_blue</color>
+    <color name="brand_text">@color/klein_blue</color>
     <color name="ink">#111111</color>
     <color name="muted">#5C5F66</color>
     <color name="rule">#111111</color>
