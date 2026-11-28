@@ -35,7 +35,6 @@ public final class PageProtocolTest {
 
         AtomicLong now = new AtomicLong(1L);
         PageProtocol auth = new PageProtocol(key, now::get);
-        expect(!auth.isAuthenticated(WINDOWS_1), "new peer cannot read telemetry");
         for (int command = PageProtocol.PING; command <= PageProtocol.MEDIA_TOGGLE; command++) {
             byte[] challenge = auth.issue(WINDOWS_1);
             expect(challenge.length == 16, "challenge length");
@@ -44,8 +43,7 @@ public final class PageProtocolTest {
             expect(auth.consume(WINDOWS_1, message) == PageProtocol.INVALID, "reject replay");
         }
 
-        expect(auth.isAuthenticated(WINDOWS_1), "valid command unlocks peer telemetry");
-        expect(!auth.isAuthenticated(WINDOWS_2), "authentication is per peer");
+        expect(!auth.takeBatteryRead(WINDOWS_1), "ordinary commands do not unlock battery reads");
         byte[] first = auth.issue(WINDOWS_1);
         byte[] second = auth.issue(WINDOWS_1);
         expect(!Arrays.equals(first, second), "each read produces a fresh challenge");
@@ -73,7 +71,7 @@ public final class PageProtocolTest {
         a = auth.issue(WINDOWS_1);
         expect(auth.consume(WINDOWS_1, null) == PageProtocol.INVALID, "reject null write");
         a = auth.issue(WINDOWS_1);
-        expect(auth.consume(WINDOWS_1, packet(key, a, 12)) == PageProtocol.INVALID, "reject unknown command with valid MAC");
+        expect(auth.consume(WINDOWS_1, packet(key, a, 13)) == PageProtocol.INVALID, "reject unknown command with valid MAC");
         a = auth.issue(WINDOWS_1);
         expect(auth.consume(WINDOWS_1, packet(key, a, 255)) == PageProtocol.INVALID, "reject unsigned out-of-range command");
         a = auth.issue(WINDOWS_1);
@@ -87,8 +85,7 @@ public final class PageProtocolTest {
 
         a = auth.issue(WINDOWS_1);
         b = auth.issue(WINDOWS_2);
-        auth.disconnect(WINDOWS_1);
-        expect(!auth.isAuthenticated(WINDOWS_1), "disconnect revokes telemetry access");
+        auth.invalidate(WINDOWS_1);
         expect(auth.consume(WINDOWS_1, packet(key, a, 0)) == PageProtocol.INVALID, "disconnect invalidates peer");
         expect(auth.consume(WINDOWS_2, packet(key, b, 0)) == 0, "disconnect preserves other peer");
         a = auth.issue(WINDOWS_1);
@@ -97,21 +94,58 @@ public final class PageProtocolTest {
         expect(auth.consume(WINDOWS_1, packet(key, a, 0)) == PageProtocol.INVALID, "stop invalidates first peer");
         expect(auth.consume(WINDOWS_2, packet(key, b, 0)) == PageProtocol.INVALID, "stop invalidates second peer");
 
-        b = auth.issue(WINDOWS_2);
-        expect(auth.consume(WINDOWS_2, packet(key, b, PageProtocol.PING)) == PageProtocol.PING
-                && auth.isAuthenticated(WINDOWS_2), "peer authenticated before key rotation");
         byte[] replacement = key.clone();
         replacement[0] ^= 1;
         a = auth.issue(WINDOWS_1);
         auth.replaceSecret(replacement);
-        expect(!auth.isAuthenticated(WINDOWS_2), "key rotation revokes telemetry access");
         expect(auth.consume(WINDOWS_1, packet(replacement, a, 0)) == PageProtocol.INVALID, "rotate clears challenges");
         a = auth.issue(WINDOWS_1);
         expect(auth.consume(WINDOWS_1, packet(key, a, 0)) == PageProtocol.INVALID, "rotate rejects old key");
         a = auth.issue(WINDOWS_1);
         expect(auth.consume(WINDOWS_1, packet(replacement, a, 0)) == 0, "rotate activates new key");
+        testBatteryReadAuthorization(key);
         testTelemetry();
         System.out.println("Protocol validation passed: " + checks + " assertions");
+    }
+
+    private static void testBatteryReadAuthorization(byte[] key) throws Exception {
+        AtomicLong now = new AtomicLong();
+        PageProtocol auth = new PageProtocol(key, now::get);
+        int request = PageProtocol.REQUEST_BATTERY;
+        expect(request == 0x0c, "battery request opcode");
+        expect(!auth.takeBatteryRead(WINDOWS_1), "new peer cannot read battery");
+        byte[] wrongKey = key.clone();
+        wrongKey[0] ^= 1;
+        byte[] challenge = auth.issue(WINDOWS_1);
+        expect(auth.consume(WINDOWS_1, packet(wrongKey, challenge, request)) == PageProtocol.INVALID,
+                "incorrect key cannot authorize battery read");
+        expect(!auth.takeBatteryRead(WINDOWS_1), "denied request leaves battery inaccessible");
+
+        challenge = auth.issue(WINDOWS_1);
+        expect(auth.consume(WINDOWS_1, packet(key, challenge, request)) == request, "signed battery request");
+        expect(!auth.takeBatteryRead(WINDOWS_2), "battery authorization belongs to the requesting peer");
+        expect(auth.takeBatteryRead(WINDOWS_1), "request permits one battery read");
+        expect(!auth.takeBatteryRead(WINDOWS_1), "another client on the same link cannot reuse the grant");
+
+        challenge = auth.issue(WINDOWS_1);
+        auth.consume(WINDOWS_1, packet(key, challenge, request));
+        now.addAndGet(2_000L);
+        expect(!auth.takeBatteryRead(WINDOWS_1), "an unread grant expires");
+
+        challenge = auth.issue(WINDOWS_1);
+        auth.consume(WINDOWS_1, packet(key, challenge, request));
+        auth.issue(WINDOWS_1);
+        expect(!auth.takeBatteryRead(WINDOWS_1), "a new challenge revokes an unread grant");
+
+        challenge = auth.issue(WINDOWS_1);
+        auth.consume(WINDOWS_1, packet(key, challenge, request));
+        auth.invalidate(WINDOWS_1);
+        expect(!auth.takeBatteryRead(WINDOWS_1), "disconnect revokes an unread grant");
+
+        challenge = auth.issue(WINDOWS_1);
+        auth.consume(WINDOWS_1, packet(key, challenge, request));
+        auth.replaceSecret(wrongKey);
+        expect(!auth.takeBatteryRead(WINDOWS_1), "key rotation revokes an unread grant");
     }
 
     private static void testTelemetry() {

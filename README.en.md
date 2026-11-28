@@ -55,6 +55,18 @@ The project site covers features, setup, and downloads in English and Simplified
 
 Both apps use a Swiss grid, Klein blue, square controls, and a square status indicator. The Windows design tokens live in the `:root` block of `windows/ui/style.css`. Android colors and spacing live in `res/values/colors.xml` and `dimens.xml`, with dark colors in `res/values-night/colors.xml`. Both apps follow the system theme. Windows also follows the reduced-motion preference.
 
+## v1.7.0 real-device verification
+
+On November 28, 2026, we tested live BLE between Windows 11 x64 and an Android 17 handset (`2608BPX34C`). `adb install -r` upgraded v1.0.0 to v1.7.0 in place and installed the rebuilt v1.7.0 APK over it. Android preserved the original install timestamp. The phone was awake and unlocked, Bluetooth and the accessibility service were enabled, and the receiver ran as a foreground service. We checked the setup layout on the unfolded display. `AndroidRuntime` logged no crashes during installation or testing.
+
+- Windows discovered one device advertising the receiver's service UUID at −56 dBm (good). HMAC authentication accepted the active key and rejected an incorrect key.
+- BLE and `dumpsys battery` both reported 43% and charging over USB. Each battery read required fresh HMAC authorization. The receiver rejected a repeat read on the same link and a fresh read without authorization after the Windows app disconnected.
+- `volume_up` raised the speaker's `STREAM_MUSIC` index from 25 to 35. `volume_down` returned it to 25. An Android media session received both `KEYCODE_MEDIA_PLAY_PAUSE` events from `media_toggle`, with no `SecurityException` in the test logs. The Windows Go client measured GATT acknowledgments of 120, 120, and 108 ms, respectively.
+- Foreground key events in the packaged EXE triggered `media_toggle` with `Ctrl+Alt+A` and `volume_up` with `Ctrl+Alt+B`. Both shortcuts and action assignments survived an EXE restart. The legacy reading-mode `next` action received a GATT acknowledgment (122 ms), and the Android touch probe recorded a left swipe.
+- Windows reconnected automatically and resumed battery reads after the receiver restarted. Recovery took about 5.1 seconds. Manual disconnect, rescan, and reconnect with the remembered key also passed. The diagnostic ring buffer recorded scanning, connection, battery readings, GATT acknowledgment latency, disconnection, and recovery. None of the 37 live entries inspected exposed credentials.
+
+This run covered USB charging, the unlocked screen, and foreground shortcuts. It did not cover an unplugged phone, the lock screen, background global shortcuts, mixed v1.6.0 and v1.7.0 installations, or third-party content apps.
+
 ## Prior device testing
 
 Windows x64 testing covered remapping, gesture mode changes, preference persistence, empty scan results, and normal exit. An Android 17 device was used to verify BLE discovery, rejection of an incorrect key, pairing with the correct key, and all four swipe directions. The modified shortcuts worked while Notepad had focus, and the default F9 and F10 keys worked in the foreground. The swipe tests used a touch-event test page.

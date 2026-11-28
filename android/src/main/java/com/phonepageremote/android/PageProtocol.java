@@ -5,9 +5,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.LongSupplier;
 
@@ -35,18 +33,19 @@ final class PageProtocol {
     static final int VOLUME_UP = 9;
     static final int VOLUME_DOWN = 10;
     static final int MEDIA_TOGGLE = 11;
+    static final int REQUEST_BATTERY = 12;
     private static final int TELEMETRY_VERSION = 1;
     static final int UNKNOWN_BATTERY = 255;
     private static final int FLAG_CHARGING = 1;
     private static final int TAG_LENGTH = 16;
     private static final long VALID_MS = 15_000L;
+    private static final long BATTERY_READ_MS = 2_000L;
 
     private final Mac mac;
     private final SecureRandom random = new SecureRandom();
     private final LongSupplier now;
     private final Map<String, Challenge> pending = new HashMap<>();
-
-    private final Set<String> authenticated = new HashSet<>();
+    private final Map<String, Long> batteryReadDeadline = new HashMap<>();
 
     PageProtocol(byte[] key, LongSupplier now) {
         this.now = now;
@@ -73,6 +72,7 @@ final class PageProtocol {
     byte[] issue(String address) {
         long time = now.getAsLong();
         pending.values().removeIf(challenge -> time >= challenge.expiresAt);
+        batteryReadDeadline.remove(address);
         byte[] challenge = new byte[16];
         random.nextBytes(challenge);
         pending.put(address, new Challenge(challenge, time + VALID_MS));
@@ -81,12 +81,14 @@ final class PageProtocol {
 
     int consume(String address, byte[] value) {
         Challenge challenge = pending.remove(address);
-        if (challenge == null || now.getAsLong() >= challenge.expiresAt
+        batteryReadDeadline.remove(address);
+        long time = now.getAsLong();
+        if (challenge == null || time >= challenge.expiresAt
                 || value == null || value.length != 1 + TAG_LENGTH) {
             return INVALID;
         }
         int command = value[0] & 0xff;
-        if (command > MEDIA_TOGGLE) {
+        if (command > REQUEST_BATTERY) {
             return INVALID;
         }
         mac.update(challenge.value);
@@ -95,26 +97,27 @@ final class PageProtocol {
         if (!MessageDigest.isEqual(expected, Arrays.copyOfRange(value, 1, value.length))) {
             return INVALID;
         }
-        authenticated.add(address);
+        if (command == REQUEST_BATTERY) {
+            batteryReadDeadline.put(address, time + BATTERY_READ_MS);
+        }
         return command;
     }
 
     void invalidate(String address) {
         pending.remove(address);
+        batteryReadDeadline.remove(address);
     }
 
-    boolean isAuthenticated(String address) {
-        return authenticated.contains(address);
-    }
-
-    void disconnect(String address) {
-        invalidate(address);
-        authenticated.remove(address);
+    // A Windows app can close while the system still holds the BLE connection.
+    // Let a signed request authorize just the next battery read on that link.
+    boolean takeBatteryRead(String address) {
+        Long deadline = batteryReadDeadline.remove(address);
+        return deadline != null && now.getAsLong() < deadline;
     }
 
     void clear() {
         pending.clear();
-        authenticated.clear();
+        batteryReadDeadline.clear();
     }
 
     // Three bytes: format version, percent (255 = unavailable), charging flags.

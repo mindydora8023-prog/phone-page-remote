@@ -350,7 +350,7 @@ public final class ReceiverService extends Service {
                         return;
                     }
                     String address = device.getAddress();
-                    protocol.disconnect(address);
+                    protocol.invalidate(address);
                     if (result == BluetoothGatt.GATT_SUCCESS && nextState == BluetoothProfile.STATE_CONNECTED) {
                         connected.add(address);
                     } else {
@@ -455,7 +455,7 @@ public final class ReceiverService extends Service {
             if (PageProtocol.TELEMETRY.equals(characteristic.getUuid())) {
                 if (offset != 0) {
                     respond(device, requestId, BluetoothGatt.GATT_INVALID_OFFSET, null);
-                } else if (ready && connected.contains(address) && protocol.isAuthenticated(address)) {
+                } else if (ready && connected.contains(address) && protocol.takeBatteryRead(address)) {
                     respond(device, requestId, BluetoothGatt.GATT_SUCCESS, batteryTelemetry());
                 } else {
                     // Authentication is handled by PageProtocol; avoid triggering OS pairing.
@@ -509,7 +509,7 @@ public final class ReceiverService extends Service {
                 result = BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED;
             } else {
                 int command = protocol.consume(address, value);
-                if (command == PageProtocol.PING) {
+                if (command == PageProtocol.PING || command == PageProtocol.REQUEST_BATTERY) {
                     result = BluetoothGatt.GATT_SUCCESS;
                 } else if (command < 0) {
                     result = ATT_UNLIKELY_ERROR;

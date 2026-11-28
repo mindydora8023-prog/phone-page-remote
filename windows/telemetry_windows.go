@@ -12,9 +12,11 @@ import (
 )
 
 const (
-	telemetryInterval    = 30 * time.Second
-	telemetryMinInterval = 3 * time.Second
-	unknownBattery       = 255
+	requestBatteryCommand = 0x0c
+	telemetryInterval     = 30 * time.Second
+	telemetryMinInterval  = 3 * time.Second
+	telemetryReadTimeout  = 4 * time.Second
+	unknownBattery        = 255
 )
 
 type batteryTelemetry struct {
@@ -99,7 +101,13 @@ func (r *Remote) refreshTelemetry(link *bleLink) {
 	if !ready || link.telemetry == nil || time.Now().Before(link.telemetryDue) {
 		return
 	}
-	battery, err := link.readTelemetry(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), telemetryReadTimeout)
+	defer cancel()
+	var battery batteryTelemetry
+	err := link.send(ctx, requestBatteryCommand, nil)
+	if err == nil {
+		battery, err = link.readTelemetry(ctx)
+	}
 	link.lastTelemetry = time.Now()
 	link.telemetryDue = link.lastTelemetry.Add(telemetryInterval)
 	r.mu.Lock()

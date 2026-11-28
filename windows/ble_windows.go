@@ -675,7 +675,9 @@ func (l *bleLink) send(ctx context.Context, command byte, log *diagnosticLog) er
 		err = gattStatus(gatt.GattCommunicationStatus(uintptr(status)), resultErr)
 	}
 	if err == nil {
-		l.requestTelemetry()
+		if command != 0 && command != requestBatteryCommand {
+			l.requestTelemetry()
+		}
 		if log != nil {
 			log.add("info", "command", "GATT 已确认 "+commandActions[command], time.Since(started))
 		}
