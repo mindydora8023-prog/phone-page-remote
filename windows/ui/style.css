@@ -84,13 +84,15 @@ input:focus,select:focus{border-color:var(--brand-text)}
 #pairing{display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--s2) var(--s3);width:100%;padding:var(--s2) var(--s3);border-left:4px solid var(--brand);background:var(--shade);color:var(--ink);font-size:13px}
 #pair-code{font:300 34px/1 var(--font);letter-spacing:.08em;color:var(--brand-text);font-variant-numeric:tabular-nums}
 #connected{display:flex;width:100%;align-items:flex-end;justify-content:space-between;gap:var(--s3)}
-#device{display:block;font-size:22px;font-weight:700;letter-spacing:-.02em;line-height:1.2}
+#connected>div{min-width:0}
+#device{display:block;font-size:22px;font-weight:700;letter-spacing:-.02em;line-height:1.2;overflow-wrap:anywhere}
+#disconnect{flex-shrink:0}
 #message{font-size:13px;color:var(--ink)}
 #message[data-error="true"]{color:#C8102E;padding-left:var(--s2);border-left:3px solid currentColor}
 /* Once phones are listed, scanning again is secondary to connecting; once connected it has nothing to do. */
 #pair:not([hidden])~#scan{background:var(--page);color:var(--ink);border-color:var(--hair)}
 #pair:not([hidden])~#scan:enabled:hover{color:var(--brand-text);border-color:var(--brand-text);filter:none}
-#connected:not([hidden])~#scan{display:none}
+#connected[data-online="true"]~#scan{display:none}
 /* Pairing buttons and scan share one row under the form. */
 .connection-section .band-body{flex-direction:row;flex-wrap:wrap;align-items:center}
 .connection-section .band-body>*{flex:1 0 100%}
@@ -100,6 +102,9 @@ input:focus,select:focus{border-color:var(--brand-text)}
 #scan{order:2}
 #remembered-hint{order:3}
 #forget{order:4}
+#auto-reconnect-option{order:5}
+.option{display:flex;align-items:center;gap:var(--s1);color:var(--muted)}
+.option input{width:auto;min-height:0;margin:0;flex-shrink:0;accent-color:var(--brand)}
 
 /* Gesture: the mode, then two keys that fill the column like a remote. */
 .mode-label{width:min(100%,260px)}
@@ -115,6 +120,14 @@ input:focus,select:focus{border-color:var(--brand-text)}
 .key:disabled .direction{opacity:.3}
 .key.pulse{background:var(--shade)}
 .next .key.pulse{filter:brightness(1.3)}
+.key.pulse .direction{animation:stroke .42s var(--ease)}
+@keyframes stroke{
+  0%{transform:rotate(var(--angle,0deg)) translateX(0)}
+  40%{transform:rotate(var(--angle,0deg)) translateX(16px)}
+  100%{transform:rotate(var(--angle,0deg)) translateX(0)}
+}
+#message:not([hidden]),#pairing:not([hidden]),#capture:not([hidden]){animation:rise .2s var(--ease)}
+@keyframes rise{from{opacity:0;transform:translateY(4px)}}
 .key:focus-visible{outline-offset:-5px}
 .next .key:focus-visible{outline-color:var(--on-brand)}
 kbd{font:800 56px/1 var(--font);font-size:min(var(--kbd-size,56px),9vw);letter-spacing:-.05em;overflow-wrap:anywhere;min-width:0;max-width:100%}
@@ -130,7 +143,8 @@ kbd.combo{letter-spacing:-.025em}
 
 /* Global hotkeys */
 .global-section{border-bottom:2px solid var(--line)}
-.global-body{flex-direction:row;align-items:center;justify-content:space-between;gap:var(--s3)}
+.global-body{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s2) var(--s3)}
+.global-body>.option,#tray-notice{flex:1 0 100%}
 #global{min-width:88px}
 #global[aria-pressed="true"]{background:var(--brand);color:var(--on-brand);border-color:var(--brand)}
 #global[aria-pressed="true"]:enabled:hover{color:var(--on-brand);filter:brightness(1.12)}

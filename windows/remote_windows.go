@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -17,12 +18,15 @@ import (
 
 	"github.com/egoist/mygo"
 	gesture "phonepage/windows/gesture/zz_gesture"
+	"phonepage/windows/reconnect"
 )
 
 type preferences struct {
-	Mode string `json:"mode"`
-	Prev string `json:"prev"`
-	Next string `json:"next"`
+	Mode           string `json:"mode"`
+	Prev           string `json:"prev"`
+	Next           string `json:"next"`
+	AutoReconnect  bool   `json:"autoReconnect"`
+	MinimizeToTray bool   `json:"minimizeToTray"`
 }
 
 // settings is what lands on disk: the UI preferences plus the last pairing key
@@ -47,33 +51,37 @@ type snapshot struct {
 	Remembered bool `json:"remembered"`
 	// Pairing is true while the phone is being asked; PairCode is the six digits
 	// the person has to see on both screens.
-	Pairing  bool   `json:"pairing"`
-	PairCode string `json:"pairCode,omitempty"`
+	Pairing        bool   `json:"pairing"`
+	PairCode       string `json:"pairCode,omitempty"`
+	ReconnectingTo string `json:"reconnectingTo,omitempty"`
+	TrayNotice     string `json:"trayNotice,omitempty"`
 }
 
 type Remote struct {
-	mu     sync.Mutex
-	keysMu sync.Mutex
-	state  snapshot
-	ble    *bleWorker
-	file   string
-	secret [16]byte
-	hasKey bool
+	mu       sync.Mutex
+	keysMu   sync.Mutex
+	state    snapshot
+	ble      *bleWorker
+	file     string
+	secret   [16]byte
+	hasKey   bool
+	recovery reconnect.State
 }
 
 func newRemote(file string) *Remote {
-	prefs := preferences{Mode: "reading", Prev: "F9", Next: "F10"}
+	prefs := preferences{Mode: "reading", Prev: "F9", Next: "F10", AutoReconnect: true}
 	var secret [16]byte
 	var hasKey bool
 	upgrade := false
 	data, err := os.ReadFile(file)
 	if err == nil {
-		var loaded settings
+		loaded := settings{preferences: prefs}
 		if json.Unmarshal(data, &loaded) == nil {
 			if gesture.Command(loaded.Mode, "next") != 0 && validKey(loaded.Prev) &&
 				validKey(loaded.Next) && loaded.Prev != loaded.Next {
-				prefs = loaded.preferences
+				prefs.Mode, prefs.Prev, prefs.Next = loaded.Mode, loaded.Prev, loaded.Next
 			}
+			prefs.AutoReconnect, prefs.MinimizeToTray = loaded.AutoReconnect, loaded.MinimizeToTray
 			if key, ok := decodeStoredCode(loaded.Code); ok {
 				secret, hasKey = key, true
 				// A plain-text key from an older version is rewritten sealed on save.
@@ -81,8 +89,9 @@ func newRemote(file string) *Remote {
 			}
 		}
 	}
-	remote := &Remote{file: file, ble: newBLEWorker(),
+	remote := &Remote{file: file,
 		state: snapshot{Settings: prefs, Phones: []phone{}}, secret: secret, hasKey: hasKey}
+	remote.ble = newBLEWorker(remote.checkLink)
 	remote.state.Remembered = hasKey
 	if upgrade {
 		if err := remote.writeFile(prefs, secret, hasKey); err != nil {
@@ -100,18 +109,22 @@ func (r *Remote) State() snapshot {
 
 func (r *Remote) Scan() error {
 	r.mu.Lock()
-	if r.state.Phase != "" || r.state.Device != "" {
+	if r.recovery.Active() == nil && (r.state.Phase != "" || r.state.Device != "") {
 		r.mu.Unlock()
 		return errors.New("请先完成当前操作或断开手机")
 	}
+	canceled := r.cancelRecoveryLocked()
 	r.state.Phase = "scanning"
 	r.state.Phones = []phone{}
 	r.setMessage("正在扫描附近的翻页接收端…", false)
 	r.mu.Unlock()
+	if canceled {
+		_ = r.SetGlobal(false)
+	}
 	var phones []phone
 	err := r.ble.run(func() error {
 		var err error
-		phones, err = scanPhones(5 * time.Second)
+		phones, err = scanPhones(context.Background(), 5*time.Second)
 		return err
 	})
 	r.mu.Lock()
@@ -135,6 +148,7 @@ func (r *Remote) Connect(id, code string) error {
 	if err != nil {
 		return err
 	}
+	defer clear(secret[:])
 	r.mu.Lock()
 	if r.state.Phase != "" || r.state.Device != "" {
 		r.mu.Unlock()
@@ -154,14 +168,18 @@ func (r *Remote) Connect(id, code string) error {
 	r.state.Phase = "connecting"
 	r.setMessage("正在连接并验证手机…", false)
 	r.mu.Unlock()
-	err = r.ble.run(func() error {
-		link, err := openBLE(target, secret)
+	return r.connectPhone(target, secret, remembered)
+}
+
+func (r *Remote) connectPhone(target phone, secret [16]byte, remembered bool) error {
+	defer clear(secret[:])
+	err := r.ble.run(func() error {
+		link, err := openBLE(context.Background(), target, secret)
 		if err == nil {
 			r.ble.link = link
 		}
 		return err
 	})
-	clear(secret[:])
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.state.Phase = ""
@@ -171,6 +189,9 @@ func (r *Remote) Connect(id, code string) error {
 			// stored key so the next attempt asks for the current one.
 			r.forgetSecretLocked()
 			r.setMessage("记住的密钥已失效。请在手机上核对配对密钥后重新输入。", true)
+			if saveErr := r.savePreferences(); saveErr != nil {
+				r.setMessage(r.state.Message+" "+saveErr.Error(), true)
+			}
 		} else {
 			r.setMessage("验证失败。请核对连接码，并确认接收端和无障碍服务已打开。", true)
 		}
@@ -178,8 +199,8 @@ func (r *Remote) Connect(id, code string) error {
 		r.setMessage("连接失败："+err.Error()+"。请重新扫描手机。", true)
 	} else {
 		r.state.Device = target.Name
-		r.rememberSecretLocked(secret)
 		r.setMessage("手机已连接。打开小说或短视频，即可试发翻页。", false)
+		r.rememberSecretLocked(secret)
 	}
 	return nil
 }
@@ -204,6 +225,7 @@ func (r *Remote) Pair(id string) error {
 		return errors.New("请先扫描并选择手机")
 	}
 	var secret [16]byte
+	defer clear(secret[:])
 	if _, err := rand.Read(secret[:]); err != nil {
 		r.mu.Unlock()
 		return err
@@ -215,26 +237,13 @@ func (r *Remote) Pair(id string) error {
 	r.mu.Unlock()
 
 	var result byte
-	// Whatever the radio does, the UI must not stay in "pairing" forever.
-	finished := make(chan struct{})
-	go func() {
-		select {
-		case <-finished:
-		case <-time.After(90 * time.Second):
-			r.mu.Lock()
-			if r.state.Pairing {
-				r.state.Pairing, r.state.Phase, r.state.PairCode = false, "", ""
-				r.setMessage("配对超时。请在手机上核对数字后重试。", true)
-			}
-			r.mu.Unlock()
-		}
-	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
 	pairErr := r.ble.run(func() error {
 		var err error
-		result, err = pairPhone(target, secret)
+		result, err = pairPhone(ctx, target, secret)
 		return err
 	})
-	close(finished)
 
 	r.mu.Lock()
 	r.state.Phase = ""
@@ -243,6 +252,8 @@ func (r *Remote) Pair(id string) error {
 	switch {
 	case errors.Is(pairErr, errNoPairing):
 		r.setMessage("这台手机的接收端版本较旧。请升级手机端，或直接输入 32 位连接码。", true)
+	case errors.Is(pairErr, context.DeadlineExceeded):
+		r.setMessage("配对超时。请在手机上核对数字后重试。", true)
 	case pairErr != nil:
 		r.setMessage("配对失败："+pairErr.Error()+"。请重新扫描手机。", true)
 	case result == pairDenied:
@@ -250,18 +261,16 @@ func (r *Remote) Pair(id string) error {
 	case result == pairTimeout:
 		r.setMessage("配对超时。请在手机上点「允许」后重试。", true)
 	case result == pairAllowed:
-		r.rememberSecretLocked(secret)
+		r.state.Phase = "connecting"
 		r.setMessage("已与手机配对，正在连接…", false)
+		r.rememberSecretLocked(secret)
+		r.mu.Unlock()
+		return r.connectPhone(target, secret, true)
 	default:
 		r.setMessage("配对没有得到结果，请重试。", true)
 	}
-	clear(secret[:])
-	paired := result == pairAllowed && pairErr == nil
 	r.mu.Unlock()
-	if !paired {
-		return nil
-	}
-	return r.Connect(id, "")
+	return nil
 }
 
 // pairingCode is the six digits both screens show. PairRequest.code on the phone
@@ -336,23 +345,28 @@ func (r *Remote) forgetSecretLocked() {
 
 func (r *Remote) Disconnect() error {
 	r.mu.Lock()
-	if r.state.Phase != "" || r.state.Device == "" {
+	if r.recovery.Active() == nil && (r.state.Phase != "" || r.state.Device == "") {
 		r.mu.Unlock()
 		return errors.New("当前没有可断开的空闲连接")
 	}
+	canceled := r.cancelRecoveryLocked()
 	r.state.Phase = "disconnecting"
 	r.state.Device = ""
+	r.setMessage("正在断开蓝牙连接…", false)
 	r.mu.Unlock()
 	_ = r.SetGlobal(false)
 	err := r.ble.run(func() error {
-		r.ble.link.close()
-		r.ble.link = nil
+		r.ble.closeLink()
 		return nil
 	})
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.state.Phase = ""
-	r.setMessage("已断开。重新扫描可连接手机。", false)
+	if canceled {
+		r.setMessage("已取消自动重连。可以重新扫描或连接手机。", false)
+	} else {
+		r.setMessage("已断开。重新扫描可连接手机。", false)
+	}
 	return err
 }
 
@@ -369,91 +383,50 @@ func (r *Remote) Send(action string) error {
 		r.mu.Unlock()
 		return errors.New("上一条操作正在进行")
 	}
-	command := gesture.Command(r.state.Settings.Mode, action)
+	command := byte(gesture.Command(r.state.Settings.Mode, action))
 	r.state.Phase = "sending"
 	r.mu.Unlock()
 	err := r.ble.run(func() error {
 		link := r.ble.link
-		err := link.send(byte(command))
-		if err == nil || errors.Is(err, errPhoneRejected) {
-			return err
-		}
-		// The link is gone. Reconnect with the same key before giving up, so a
-		// radio hiccup does not cost the whole session.
-		target, secret := link.target, link.secret
-		link.close()
-		r.ble.link = nil
+		err := link.send(context.Background(), command)
 		r.mu.Lock()
-		r.setMessage("蓝牙连接中断，正在自动重连…", false)
-		r.mu.Unlock()
-		fresh, openErr := r.reconnect(target, secret)
-		clear(secret[:])
-		if openErr != nil {
-			return err
+		if err == nil || errors.Is(err, errPhoneRejected) {
+			r.state.Phase = ""
+			r.noteSendLocked(action, err)
+			r.mu.Unlock()
+			return nil
 		}
-		r.ble.link = fresh
 		var notSent unsentError
-		if !errors.As(err, &notSent) {
-			// The command may have reached the phone; sending it again could
-			// turn two pages.
-			return errResultUnknown
+		outcome := commandUnknown
+		if errors.As(err, &notSent) {
+			outcome = commandUnsent
 		}
-		err = fresh.send(byte(command))
-		if err != nil && !errors.Is(err, errPhoneRejected) {
-			fresh.close()
-			r.ble.link = nil
-		}
-		return err
+		r.linkLostLocked(link, action, command, outcome)
+		r.mu.Unlock()
+		r.ble.closeLink()
+		return nil
 	})
-	r.mu.Lock()
-	r.state.Phase = ""
+	if err != nil {
+		r.mu.Lock()
+		r.state.Phase = ""
+		r.noteSendLocked(action, err)
+		r.mu.Unlock()
+	}
+	return nil
+}
+
+func (r *Remote) noteSendLocked(action string, err error) {
 	if err == nil {
 		r.state.Last = action
 		r.state.Sent++
 		r.setMessage("手机已接收翻页指令。", false)
-	} else if errors.Is(err, errResultUnknown) {
-		r.setMessage("连接曾中断，已自动重连。刚才那一下可能没有送达，请看手机确认。", true)
 	} else if errors.Is(err, errGestureOff) {
 		r.setMessage("连接正常，但手机的无障碍服务未开启。请在手机「手机翻页遥控」里打开无障碍设置并启用。", true)
 	} else if errors.Is(err, errPhoneRejected) {
 		r.setMessage("手机未接受手势。请确认屏幕已解锁、无障碍服务已开启，或稍后再按。", true)
 	} else {
-		r.state.Device = ""
-		r.setMessage("蓝牙连接已断开，手势结果未知。请重新扫描连接。", true)
+		r.setMessage("无法发送翻页指令："+err.Error(), true)
 	}
-	lost := err != nil && !errors.Is(err, errPhoneRejected) && !errors.Is(err, errResultUnknown)
-	r.mu.Unlock()
-	if lost {
-		_ = r.SetGlobal(false)
-	}
-	return nil
-}
-
-// errResultUnknown: the link dropped after the command was written, and the
-// reconnect worked. The page may or may not have turned.
-var errResultUnknown = errors.New("翻页结果未知")
-
-// reconnect runs on the BLE worker. It tries the address the phone was found
-// at, then, because Android rotates its advertising address, a short scan for
-// the receiver service. A wrong phone found by the scan simply fails to
-// authenticate.
-func (r *Remote) reconnect(target phone, secret [16]byte) (*bleLink, error) {
-	link, err := openBLE(target, secret)
-	if err == nil {
-		return link, nil
-	}
-	phones, scanErr := scanPhones(3 * time.Second)
-	if scanErr != nil || len(phones) != 1 || phones[0].ID == target.ID {
-		return nil, err
-	}
-	link, err = openBLE(phones[0], secret)
-	if err != nil {
-		return nil, err
-	}
-	r.mu.Lock()
-	r.state.Phones = phones
-	r.mu.Unlock()
-	return link, nil
 }
 
 func (r *Remote) SetMode(mode string) error {
@@ -510,6 +483,17 @@ func (r *Remote) SetKey(action, shortcut string) error {
 func (r *Remote) SetGlobal(on bool) error {
 	r.keysMu.Lock()
 	defer r.keysMu.Unlock()
+	return r.setGlobal(on)
+}
+
+func (r *Remote) toggleGlobal() error {
+	r.keysMu.Lock()
+	defer r.keysMu.Unlock()
+	return r.setGlobal(!r.State().Global)
+}
+
+// The caller holds keysMu. Platform hotkey calls can dispatch to the UI thread.
+func (r *Remote) setGlobal(on bool) error {
 	state := r.State()
 	if on == state.Global {
 		return nil
@@ -583,14 +567,29 @@ func (r *Remote) writeFile(prefs preferences, secret [16]byte, hasKey bool) erro
 // save writes new preferences and keeps the remembered key as it is.
 func (r *Remote) save(next preferences) error {
 	r.mu.Lock()
-	secret, hasKey := r.secret, r.hasKey
-	r.mu.Unlock()
-	if err := r.writeFile(next, secret, hasKey); err != nil {
+	defer r.mu.Unlock()
+	return r.saveLocked(next)
+}
+
+func (r *Remote) saveLocked(next preferences) error {
+	if err := r.writeFile(next, r.secret, r.hasKey); err != nil {
 		return err
 	}
-	r.mu.Lock()
 	r.state.Settings = next
-	r.mu.Unlock()
+	return nil
+}
+
+func (r *Remote) SetMinimizeToTray(on bool) error {
+	r.keysMu.Lock()
+	defer r.keysMu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	next := r.state.Settings
+	next.MinimizeToTray = on
+	if err := r.saveLocked(next); err != nil {
+		return err
+	}
+	r.state.TrayNotice = ""
 	return nil
 }
 

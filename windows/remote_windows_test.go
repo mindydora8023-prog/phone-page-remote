@@ -275,8 +275,82 @@ func TestSettingsPersistAndRejectDuplicate(t *testing.T) {
 	}
 	restored := newRemote(path)
 	t.Cleanup(func() { close(restored.ble.jobs) })
-	want := preferences{Mode: "video", Prev: "Ctrl+Shift+K", Next: "F10"}
+	want := preferences{Mode: "video", Prev: "Ctrl+Shift+K", Next: "F10", AutoReconnect: true}
 	if got := restored.State().Settings; got != want {
 		t.Errorf("loaded %+v, want %+v", got, want)
+	}
+}
+
+func TestRecoveryAndTraySettingsPersist(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	r := newRemote(path)
+	t.Cleanup(func() { close(r.ble.jobs) })
+	if got := r.State().Settings; !got.AutoReconnect || got.MinimizeToTray {
+		t.Fatalf("unexpected defaults: %+v", got)
+	}
+	if err := r.SetAutoReconnect(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetMinimizeToTray(true); err != nil {
+		t.Fatal(err)
+	}
+	restored := newRemote(path)
+	t.Cleanup(func() { close(restored.ble.jobs) })
+	if got := restored.State().Settings; got.AutoReconnect || !got.MinimizeToTray {
+		t.Fatalf("unexpected restored settings: %+v", got)
+	}
+}
+
+func TestManualActionsCancelReconnectBeforeBLEWork(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(*Remote) error
+	}{
+		{"scan", (*Remote).Scan},
+		{"disconnect", (*Remote).Disconnect},
+		{"disable", func(r *Remote) error { return r.SetAutoReconnect(false) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &Remote{
+				file: filepath.Join(t.TempDir(), "settings.json"),
+				state: snapshot{
+					Settings: preferences{Mode: "reading", Prev: "F9", Next: "F10", AutoReconnect: true},
+					Phase:    "reconnecting", ReconnectingTo: "Phone",
+				},
+				ble: &bleWorker{jobs: make(chan func(error))},
+			}
+			retry := r.recovery.Start()
+			t.Cleanup(func() { r.recovery.Cancel() })
+			t.Cleanup(func() { close(r.ble.jobs) })
+			var activeAtDispatch bool
+			go func() {
+				for job := range r.ble.jobs {
+					select {
+					case <-retry.Done():
+					default:
+						activeAtDispatch = true
+					}
+					if tc.name == "scan" {
+						job(errors.New("test scan skipped"))
+					} else {
+						job(nil)
+					}
+				}
+			}()
+			if err := tc.run(r); err != nil {
+				t.Fatal(err)
+			}
+			if activeAtDispatch || r.recovery.Active() != nil {
+				t.Fatal("manual operation left reconnect active")
+			}
+			select {
+			case <-retry.Done():
+			default:
+				t.Fatal("manual operation did not interrupt the attempt")
+			}
+			if got := r.State(); got.Phase != "" || got.Device != "" || got.ReconnectingTo != "" {
+				t.Fatalf("manual operation left a reconnect snapshot: %+v", got)
+			}
+		})
 	}
 }

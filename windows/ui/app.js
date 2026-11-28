@@ -12,7 +12,7 @@ const direction = {
 };
 const phases = {
   scanning: "\u626b\u63cf\u4e2d", connecting: "\u8fde\u63a5\u4e2d", disconnecting: "\u6b63\u5728\u65ad\u5f00",
-  pairing: "\u914d\u5bf9\u4e2d",
+  pairing: "\u914d\u5bf9\u4e2d", reconnecting: "\u81ea\u52a8\u91cd\u8fde\u4e2d",
 };
 let state;
 let capture = null;
@@ -67,7 +67,8 @@ function render(next) {
   state = next;
   const busy = Boolean(state.phase);
   const connected = Boolean(state.device);
-  const waiting = state.phones.length > 0 && !connected && state.phase !== "scanning";
+  const reconnecting = state.phase === "reconnecting";
+  const waiting = state.phones.length > 0 && !connected && !reconnecting && state.phase !== "scanning";
   $("connection").dataset.connected = connected;
   $("connection").dataset.busy = busy;
   $("connection").dataset.phase = state.phase || "";
@@ -76,7 +77,7 @@ function render(next) {
   document.querySelector(".connection-section").dataset.ready = String(connected);
   document.querySelector(".gesture-section").dataset.ready = String(connected);
   $("connection").textContent = phases[state.phase] || (connected ? "\u5df2\u8fde\u63a5" : "\u672a\u8fde\u63a5");
-  $("scan").disabled = busy || connected;
+  $("scan").disabled = (busy && !reconnecting) || connected;
   $("scan").textContent = state.phase === "scanning" ? "\u626b\u63cf\u4e2d\u2026" : (state.phones.length ? "\u91cd\u65b0\u626b\u63cf" : "\u626b\u63cf\u624b\u673a");
   $("initial").hidden = Boolean(state.message || connected || waiting);
   $("pair").hidden = !waiting;
@@ -84,12 +85,22 @@ function render(next) {
   $("phones").disabled = busy;
   $("code").disabled = busy;
   if (connected && !prev?.device) $("code").value = "";
-  $("connected").hidden = !connected;
-  $("device").textContent = state.device;
-  $("disconnect").disabled = busy;
+  $("connected").hidden = !connected && !reconnecting;
+  $("connected").dataset.online = connected;
+  $("device-caption").textContent = reconnecting ? "\u4e0a\u6b21\u8fde\u63a5" : "\u5f53\u524d\u624b\u673a";
+  $("device").textContent = state.device || state.reconnectingTo || "";
+  $("disconnect").disabled = busy && !reconnecting;
+  $("disconnect").textContent = reconnecting ? "\u53d6\u6d88\u91cd\u8fde" : "\u65ad\u5f00";
   $("message").hidden = !state.message;
-  $("message").textContent = state.message;
+  if ($("message").textContent !== state.message) $("message").textContent = state.message;
   $("message").dataset.error = state.problem;
+  $("auto-reconnect").disabled = false;
+  $("auto-reconnect").checked = state.settings.autoReconnect;
+  $("minimize-to-tray").disabled = false;
+  $("minimize-to-tray").checked = state.settings.minimizeToTray;
+  const notice = state.trayNotice || "";
+  $("tray-notice").hidden = !notice;
+  if ($("tray-notice").textContent !== notice) $("tray-notice").textContent = notice;
   // A remembered key means the code field may stay empty on the next connection.
   $("code").placeholder = state.remembered ? "已记住，可留空" : "32 位连接码";
   $("pair-extra").hidden = !(waiting || connected);
@@ -127,8 +138,10 @@ function render(next) {
     clearTimeout(pulseTimer);
     document.querySelectorAll(".pulse").forEach((elem) => elem.classList.remove("pulse"));
     const sent = $(`${state.last}-send`);
+    sent.classList.remove("pulse");
+    void sent.offsetWidth;
     sent.classList.add("pulse");
-    pulseTimer = setTimeout(() => sent.classList.remove("pulse"), 200);
+    pulseTimer = setTimeout(() => sent.classList.remove("pulse"), 460);
   }
   $("global").disabled = (!connected && !state.global) || Boolean(capture || editing);
   $("global").setAttribute("aria-pressed", String(state.global));
@@ -240,6 +253,8 @@ document.addEventListener("keydown", (event) => {
 }, true);
 window.addEventListener("blur", () => { if (capture) void finishCapture(""); });
 $("scan").onclick = () => change("Scan");
+$("auto-reconnect").onchange = (event) => change("SetAutoReconnect", event.target.checked);
+$("minimize-to-tray").onchange = (event) => change("SetMinimizeToTray", event.target.checked);
 $("pair").onsubmit = (event) => {
   event.preventDefault();
   void change("Connect", $("phones").value, $("code").value);

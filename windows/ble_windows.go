@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"runtime"
@@ -40,14 +41,15 @@ type phone struct {
 }
 
 type bleLink struct {
-	device    *bluetooth.BluetoothLEDevice
-	session   *gatt.GattSession
-	service   *gatt.GattDeviceService
-	challenge *gatt.GattCharacteristic
-	command   *gatt.GattCharacteristic
-	pair      *gatt.GattCharacteristic
-	target    phone
-	secret    [16]byte
+	device       *bluetooth.BluetoothLEDevice
+	session      *gatt.GattSession
+	service      *gatt.GattDeviceService
+	challenge    *gatt.GattCharacteristic
+	command      *gatt.GattCharacteristic
+	pair         *gatt.GattCharacteristic
+	target       phone
+	secret       [16]byte
+	missedStatus bool
 }
 
 // unsentError marks a failure that happened before the signed command left
@@ -62,31 +64,66 @@ type bleWorker struct {
 	link *bleLink
 }
 
-func newBLEWorker() *bleWorker {
+func newBLEWorker(checkLink func(*bleWorker)) *bleWorker {
 	worker := &bleWorker{jobs: make(chan func(error))}
 	go func() {
 		runtime.LockOSThread()
 		initErr := ole.RoInitialize(1)
-		for job := range worker.jobs {
-			job(initErr)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case job, ok := <-worker.jobs:
+				if !ok {
+					return
+				}
+				job(initErr)
+			case <-ticker.C:
+				checkLink(worker)
+			}
 		}
 	}()
 	return worker
 }
 
 func (w *bleWorker) run(operation func() error) error {
+	return w.runContext(context.Background(), operation)
+}
+
+func (w *bleWorker) runContext(ctx context.Context, operation func() error) error {
 	result := make(chan error, 1)
-	w.jobs <- func(initErr error) {
+	job := func(initErr error) {
 		if initErr != nil {
 			result <- fmt.Errorf("Windows 蓝牙初始化失败：%w", initErr)
 			return
 		}
+		if err := ctx.Err(); err != nil {
+			result <- err
+			return
+		}
 		result <- operation()
 	}
-	return <-result
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case w.jobs <- job:
+		// Once dispatched, wait for the worker to finish releasing WinRT
+		// objects before the caller can reuse data captured by the job.
+		return <-result
+	}
 }
 
-func scanPhones(duration time.Duration) ([]phone, error) {
+func (w *bleWorker) closeLink() {
+	if w.link != nil {
+		w.link.close()
+		w.link = nil
+	}
+}
+
+func scanPhones(ctx context.Context, duration time.Duration) ([]phone, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	watcher, err := advertisement.NewBluetoothLEAdvertisementWatcher()
 	if err != nil {
 		return nil, err
@@ -147,6 +184,8 @@ func scanPhones(duration time.Duration) ([]phone, error) {
 	defer ticker.Stop()
 	for waiting := true; waiting; {
 		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		case <-timer.C:
 			waiting = false
 		case <-ticker.C:
@@ -214,8 +253,11 @@ func advertisesService(adv *advertisement.BluetoothLEAdvertisement) bool {
 	return false
 }
 
-func openBLE(target phone, secret [16]byte) (*bleLink, error) {
-	device, err := asyncResult[bluetooth.BluetoothLEDevice](12 * time.Second)(
+func openBLE(ctx context.Context, target phone, secret [16]byte) (*bleLink, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	device, err := asyncResult[bluetooth.BluetoothLEDevice](ctx, 12*time.Second)(
 		bluetooth.BluetoothLEDeviceFromBluetoothAddressWithBluetoothAddressTypeAsync(target.address, target.kind))
 	if err != nil {
 		return nil, err
@@ -227,11 +269,11 @@ func openBLE(target phone, secret [16]byte) (*bleLink, error) {
 			link.close()
 		}
 	}()
-	link.keepAlive()
-	if err := link.discover(); err != nil {
+	link.keepAlive(ctx)
+	if err := link.discover(ctx); err != nil {
 		return nil, err
 	}
-	if err := link.send(0); err != nil {
+	if err := link.send(ctx, 0); err != nil {
 		return nil, err
 	}
 	ready = true
@@ -252,8 +294,8 @@ var errNoPairing = errors.New("PAIR_UNSUPPORTED")
 
 // prepare connects and discovers the service without authenticating: pairing has
 // to happen before any key is shared, so no challenge can be signed yet.
-func prepare(target phone) (*bleLink, error) {
-	device, err := asyncResult[bluetooth.BluetoothLEDevice](12 * time.Second)(
+func prepare(ctx context.Context, target phone) (*bleLink, error) {
+	device, err := asyncResult[bluetooth.BluetoothLEDevice](ctx, 12*time.Second)(
 		bluetooth.BluetoothLEDeviceFromBluetoothAddressWithBluetoothAddressTypeAsync(target.address, target.kind))
 	if err != nil {
 		return nil, err
@@ -265,7 +307,7 @@ func prepare(target phone) (*bleLink, error) {
 			link.close()
 		}
 	}()
-	if err := link.discover(); err != nil {
+	if err := link.discover(ctx); err != nil {
 		return nil, err
 	}
 	ready = true
@@ -274,8 +316,8 @@ func prepare(target phone) (*bleLink, error) {
 
 // pairPhone sends the key this computer invented and waits for the person holding
 // the phone to compare the six digits and allow it.
-func pairPhone(target phone, secret [16]byte) (byte, error) {
-	link, err := prepare(target)
+func pairPhone(ctx context.Context, target phone, secret [16]byte) (byte, error) {
+	link, err := prepare(ctx, target)
 	if err != nil {
 		return 0, err
 	}
@@ -283,13 +325,23 @@ func pairPhone(target phone, secret [16]byte) (byte, error) {
 	if link.pair == nil {
 		return 0, errNoPairing
 	}
-	if err := link.writePair(pairRequest(secret)); err != nil {
+	if err := link.writePair(ctx, pairRequest(secret)); err != nil {
 		return 0, err
 	}
-	deadline := time.Now().Add(60 * time.Second)
-	for time.Now().Before(deadline) {
-		time.Sleep(400 * time.Millisecond)
-		result, err := link.readPair()
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(400 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return pairTimeout, nil
+		case <-ticker.C:
+		}
+		result, err := link.readPair(ctx)
+		if ctx.Err() != nil {
+			return pairTimeout, nil
+		}
 		if err != nil {
 			return 0, err
 		}
@@ -297,7 +349,6 @@ func pairPhone(target phone, secret [16]byte) (byte, error) {
 			return result, nil
 		}
 	}
-	return pairTimeout, nil
 }
 
 // pairRequest frames the key the way PairRequest.build does on the phone.
@@ -308,7 +359,7 @@ func pairRequest(secret [16]byte) []byte {
 	return value
 }
 
-func (l *bleLink) writePair(value []byte) error {
+func (l *bleLink) writePair(ctx context.Context, value []byte) error {
 	writer, err := streams.NewDataWriter()
 	if err != nil {
 		return err
@@ -322,20 +373,23 @@ func (l *bleLink) writePair(value []byte) error {
 		return err
 	}
 	defer buffer.Release()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	op, err := l.pair.WriteValueWithOptionAsync(buffer, gatt.GattWriteOptionWriteWithResponse)
 	if err != nil {
 		return err
 	}
 	defer op.Release()
-	if err := awaitWinRT(op, 8*time.Second); err != nil {
+	if err := awaitWinRT(ctx, op, 8*time.Second); err != nil {
 		return err
 	}
 	status, err := op.GetResults()
 	return gattStatus(gatt.GattCommunicationStatus(uintptr(status)), err)
 }
 
-func (l *bleLink) readPair() (byte, error) {
-	result, err := asyncResult[gatt.GattReadResult](5 * time.Second)(
+func (l *bleLink) readPair(ctx context.Context) (byte, error) {
+	result, err := asyncResult[gatt.GattReadResult](ctx, 5*time.Second)(
 		l.pair.ReadValueWithCacheModeAsync(bluetooth.BluetoothCacheModeUncached))
 	if err != nil {
 		return 0, err
@@ -364,8 +418,11 @@ func (l *bleLink) readPair() (byte, error) {
 	return one[0], nil
 }
 
-func (l *bleLink) discover() error {
-	servicesResult, err := asyncResult[gatt.GattDeviceServicesResult](15 * time.Second)(l.device.GetGattServicesWithCacheModeAsync(bluetooth.BluetoothCacheModeUncached))
+func (l *bleLink) discover(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	servicesResult, err := asyncResult[gatt.GattDeviceServicesResult](ctx, 15*time.Second)(l.device.GetGattServicesWithCacheModeAsync(bluetooth.BluetoothCacheModeUncached))
 	if err != nil {
 		return err
 	}
@@ -399,11 +456,14 @@ func (l *bleLink) discover() error {
 	if l.service == nil {
 		return errors.New("手机上未找到翻页服务")
 	}
-	return l.discoverCharacteristics()
+	return l.discoverCharacteristics(ctx)
 }
 
-func (l *bleLink) discoverCharacteristics() error {
-	result, err := asyncResult[gatt.GattCharacteristicsResult](12 * time.Second)(l.service.GetCharacteristicsWithCacheModeAsync(bluetooth.BluetoothCacheModeUncached))
+func (l *bleLink) discoverCharacteristics(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	result, err := asyncResult[gatt.GattCharacteristicsResult](ctx, 12*time.Second)(l.service.GetCharacteristicsWithCacheModeAsync(bluetooth.BluetoothCacheModeUncached))
 	if err != nil {
 		return err
 	}
@@ -452,13 +512,16 @@ func (l *bleLink) discoverCharacteristics() error {
 // link after a few seconds and the next key press has to wait for, or fails
 // on, a fresh connection. Failure here is not fatal: the link still works on
 // demand, just less reliably.
-func (l *bleLink) keepAlive() {
+func (l *bleLink) keepAlive(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	id, err := l.device.GetBluetoothDeviceId()
 	if err != nil || id == nil {
 		return
 	}
 	defer id.Release()
-	session, err := asyncResult[gatt.GattSession](8 * time.Second)(gatt.GattSessionFromDeviceIdAsync(id))
+	session, err := asyncResult[gatt.GattSession](ctx, 8*time.Second)(gatt.GattSessionFromDeviceIdAsync(id))
 	if err != nil {
 		return
 	}
@@ -495,8 +558,11 @@ func (l *bleLink) close() {
 	clear(l.secret[:])
 }
 
-func (l *bleLink) send(command byte) error {
-	result, err := asyncResult[gatt.GattReadResult](5 * time.Second)(l.challenge.ReadValueWithCacheModeAsync(bluetooth.BluetoothCacheModeUncached))
+func (l *bleLink) send(ctx context.Context, command byte) error {
+	if err := ctx.Err(); err != nil {
+		return unsent(err)
+	}
+	result, err := asyncResult[gatt.GattReadResult](ctx, 5*time.Second)(l.challenge.ReadValueWithCacheModeAsync(bluetooth.BluetoothCacheModeUncached))
 	if err != nil {
 		return unsent(notReady(err))
 	}
@@ -535,12 +601,15 @@ func (l *bleLink) send(command byte) error {
 		return err
 	}
 	defer value.Release()
+	if err := ctx.Err(); err != nil {
+		return unsent(err)
+	}
 	op, err := l.command.WriteValueWithOptionAsync(value, gatt.GattWriteOptionWriteWithResponse)
 	if err != nil {
 		return unsent(err)
 	}
 	defer op.Release()
-	if err := awaitWinRT(op, 5*time.Second); err != nil {
+	if err := awaitWinRT(ctx, op, 5*time.Second); err != nil {
 		return err
 	}
 	// The WinRT enum is written inline to the result slot, not dereferenced.
@@ -595,13 +664,13 @@ func gattStatus(status gatt.GattCommunicationStatus, err error) error {
 	}
 }
 
-func asyncResult[T any](timeout time.Duration) func(*foundation.IAsyncOperation, error) (*T, error) {
+func asyncResult[T any](ctx context.Context, timeout time.Duration) func(*foundation.IAsyncOperation, error) (*T, error) {
 	return func(op *foundation.IAsyncOperation, err error) (*T, error) {
 		if err != nil {
 			return nil, err
 		}
 		defer op.Release()
-		if err := awaitWinRT(op, timeout); err != nil {
+		if err := awaitWinRT(ctx, op, timeout); err != nil {
 			return nil, err
 		}
 		ptr, err := op.GetResults()
@@ -612,7 +681,7 @@ func asyncResult[T any](timeout time.Duration) func(*foundation.IAsyncOperation,
 	}
 }
 
-func awaitWinRT(op *foundation.IAsyncOperation, timeout time.Duration) error {
+func awaitWinRT(ctx context.Context, op *foundation.IAsyncOperation, timeout time.Duration) error {
 	var info *foundation.IAsyncInfo
 	guid := ole.NewGUID(foundation.GUIDIAsyncInfo)
 	hresult, _, _ := syscall.SyscallN(op.VTable().QueryInterface,
@@ -621,8 +690,15 @@ func awaitWinRT(op *foundation.IAsyncOperation, timeout time.Duration) error {
 		return ole.NewError(hresult)
 	}
 	defer info.Release()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	ticker := time.NewTicker(12 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			_ = info.Cancel()
+			return err
+		}
 		status, err := info.GetStatus()
 		if err != nil {
 			return err
@@ -637,8 +713,14 @@ func awaitWinRT(op *foundation.IAsyncOperation, timeout time.Duration) error {
 			}
 			return winrtFailure(uint32(hresult.Value))
 		}
-		time.Sleep(12 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			_ = info.Cancel()
+			return ctx.Err()
+		case <-timer.C:
+			_ = info.Cancel()
+			return errors.New("蓝牙响应超时")
+		case <-ticker.C:
+		}
 	}
-	_ = info.Cancel()
-	return errors.New("蓝牙响应超时")
 }

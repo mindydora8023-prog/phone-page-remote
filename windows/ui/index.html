@@ -20,7 +20,7 @@
       <div class="band-body">
         <p id="initial">在安卓手机上打开「手机翻页遥控」并启动蓝牙接收。</p>
         <div id="connected" hidden>
-          <div><span class="caption">当前手机</span><strong id="device"></strong></div>
+          <div><span id="device-caption" class="caption">当前手机</span><strong id="device"></strong></div>
           <button id="disconnect" type="button">断开</button>
         </div>
         <form id="pair" hidden autocomplete="off">
@@ -36,6 +36,7 @@
         <p id="pairing" hidden>在手机上核对这 6 位数字并点「允许」<strong id="pair-code"></strong></p>
         <p id="message" role="status" aria-live="polite" hidden></p>
         <button id="scan" class="primary" disabled>扫描手机</button>
+        <label id="auto-reconnect-option" class="option"><input id="auto-reconnect" type="checkbox" disabled>断线时自动重连</label>
       </div>
     </section>
 
@@ -65,8 +66,10 @@
     <footer class="band global-section" aria-labelledby="global-title">
       <div class="band-label"><span class="folio" aria-hidden="true">03</span><h2 id="global-title">全局快捷键</h2></div>
       <div class="band-body global-body">
-        <p>启用后，切到其他窗口也能翻页。</p>
+        <p>启用后，切到其他窗口或最小化也能翻页。</p>
         <button id="global" type="button" aria-pressed="false" disabled>启用</button>
+        <label class="option"><input id="minimize-to-tray" type="checkbox" disabled>最小化到系统托盘</label>
+        <p id="tray-notice" role="status" hidden></p>
       </div>
     </footer>
     <p id="alert" role="alert" hidden></p>

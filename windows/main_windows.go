@@ -41,11 +41,12 @@ func main() {
 	mygo.SetFrontend(frontend)
 	mygo.Bind(remote)
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
+		window := mygo.NewWindow(mygo.WindowOptions{
 			Title: "手机翻页器", URL: "/", Width: 720, Height: 648,
 			MinWidth: 510, MinHeight: 500, UseContentSize: true, BackgroundColor: "#FFFFFF",
 			Page: mygo.PageOptions{DevTools: mygo.DevToolsDisabled},
 		})
+		installTray(window, remote)
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

@@ -1,0 +1,39 @@
+# Phone Page Remote
+
+[简体中文](README.md)
+
+Use a Windows keyboard to turn pages and swipe through short videos on an Android phone over Bluetooth Low Energy. You can reverse swipe directions, remap both keys, and enable global shortcuts. Both apps work offline.
+
+## What's new in v1.5.0
+
+- Windows detects unexpected disconnects even while idle. Auto-reconnect is on by default and makes up to five attempts, with waits of 1, 2, 4, 8, and 16 seconds. The app shows the current attempt and the outcome. Cancel the retry, scan again, or turn auto-reconnect off to stop it.
+- Enable **Minimize to system tray** to move the window to the Windows notification area when you minimize it. Left-click the tray icon to restore the window. Right-click to show the window, toggle global shortcuts, or quit. If Windows cannot locate the tray icon, the app stays on the taskbar. Both settings are saved across restarts.
+- GitHub Actions builds and tests both apps. Pushing a `v*` tag publishes the Windows EXE, the Android APK, and `SHA256SUMS.txt`.
+
+## Install and use
+
+Download both apps from [GitHub Releases](https://github.com/mindydora8023-prog/phone-page-remote/releases). If you download a Windows ZIP, extract it before opening the EXE.
+
+1. Open `PhonePageRemote.exe` on x64 Windows 10 version 2004 or later, or Windows 11. The computer needs Bluetooth and the Microsoft Edge WebView2 Runtime. The EXE is distributed without Authenticode signing.
+2. Install `PhonePageReceiver-Android.apk` on an Android 8.0 or later device that supports BLE advertising. Open the receiver app, grant the requested permissions, enable its accessibility service, and start Bluetooth reception. If Android blocks accessibility access under **Restricted settings**, allow restricted settings from the app's system info screen and try again.
+3. In the Windows app, scan for phones, select your receiver, and either pair or enter the 32-character code displayed on your phone. For pairing, check that the six digits match on both devices and tap **Allow** on the phone. Windows remembers the pairing key for later connections.
+4. Open a reading or video app on the phone and keep the screen on and unlocked. Select the swipe mode on Windows. Press `F9` for the previous page or `F10` for the next page, or use the two on-screen buttons. Choose the reversed mode if the direction feels backwards.
+5. Use **Remap** to change either shortcut. The app supports arrow keys, Page Up, Page Down, Home, End, and F1–F24 except F12, as well as common keys with Ctrl, Alt, Shift, or Win. Enable global shortcuts after connecting to use them from another app or while minimized. `Ctrl+Shift+F7` and `Ctrl+Shift+F8` worked in the background during testing. Global shortcuts start off each time you launch the app.
+
+Windows stores preferences in `%APPDATA%\PhonePageRemote\settings.json`. It encrypts remembered pairing keys with DPAPI for the current Windows user and stores the encrypted value as Base64. When loading plaintext keys from v1.1.0 or earlier, the app attempts to rewrite them in the encrypted format. Use **Forget key** to clear the stored key. Normal connections and page commands use HMAC authentication. During pairing, Windows sends a newly generated key to the phone over BLE for approval.
+
+If the phone changes its key and Windows reports that authentication failed, check the code on the phone and enter it again. Scan again if the phone's Bluetooth address has changed. You can stop the receiver from its persistent notification. A GATT acknowledgment means the phone accepted the command. The foreground app still determines whether the swipe turns a page.
+
+## Build from source
+
+- On Windows, run `./windows/build.ps1` in PowerShell. It uses the Go installation under `.toolchain/go` when available and otherwise uses Go 1.27.3 or later from PATH. The script uses the MyGO v0.1.3 compiler to generate the gesture mapping, runs `go test -timeout 30s ./...` and `go vet ./...`, and writes the EXE to `dist/`. The desktop app uses MyGo, WebView2, and WinRT BLE.
+- Run `./android/build.ps1` with JDK 11 or later, Android SDK Platform 36, and Build Tools 36.0.0. The script runs the three JVM test suites and uses AAPT2, javac, D8, zipalign, and apksigner to build and verify the debug APK. See the [Android build notes in Chinese](android/README.md).
+- CI runs the same scripts and uploads the EXE and APK as artifacts. Before publishing a tag, configure the repository Actions secret `ANDROID_DEBUG_KEYSTORE_BASE64` with the Base64-encoded `page-remote-debug.p12` used for previous releases. The release workflow checks the resulting signing certificate against v1.4.0 so existing installations can upgrade. Regular CI builds use a temporary debug key.
+
+## Interface
+
+Both apps use a Swiss grid, Klein blue, square controls, and a square status indicator. The Windows design tokens live in the `:root` block of `windows/ui/style.css`. Android colors and spacing live in `res/values/colors.xml` and `dimens.xml`, with dark colors in `res/values-night/colors.xml`. Both apps follow the system theme. Windows also follows the reduced-motion preference.
+
+## Prior device testing
+
+Windows x64 testing covered remapping, gesture mode changes, preference persistence, empty scan results, and normal exit. An Android 17 device was used to verify BLE discovery, rejection of an incorrect key, pairing with the correct key, and all four swipe directions. The modified shortcuts worked while Notepad had focus, and the default F9 and F10 keys worked in the foreground. The swipe tests used a touch-event test page.
